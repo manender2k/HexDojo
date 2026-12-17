@@ -24,7 +24,7 @@
   <div id="log">Pick an effect.</div>
   <div class="bar"><span class="lab">Endings</span>
     <button data-a="victory">Victory</button><button data-a="flawless">Victory, flawless</button><button data-a="comeback">Victory, comeback</button>
-    <button data-a="victory-resign">Victory, no chain</button><button data-a="defeat">Defeat</button>
+    <button data-a="victory-mid">Victory, mid-chain</button><button data-a="victory-blue">Victory, blue</button><button data-a="victory-resign">Victory, no chain</button><button data-a="defeat">Defeat</button>
   </div>
   <div class="bar"><span class="lab">Moments</span>
     <button data-a="brilliant">Brilliant</button><button data-a="m-comeback">Comeback</button><button data-a="turn-red">Turn: red</button><button data-a="turn-blue">Turn: blue</button><button data-a="swap">Swap</button>
@@ -62,6 +62,8 @@
   var A = {
     victory: function (o) { HexFx.cancel(host); var g = render(RED_WIN); run('victory', HexFx.victory(host, Object.assign({ size: n, winPath: g.path, winner: 1, mover: 'you', last: ix(2, 3) }, o || {}))); },
     flawless: function () { A.victory({ flawless: true }); },
+    'victory-mid': function () { A.victory({ last: ix(2, 2) }); },
+    'victory-blue': function () { HexFx.cancel(host); var g = render(BLUE_WIN); run('victory (blue)', HexFx.victory(host, { size: n, winPath: g.path, winner: 2, mover: 'blue', last: ix(6, 1) })); },
     comeback: function () { A.victory({ comeback: true }); },
     'victory-resign': function () { HexFx.cancel(host); render(RED_WIN, { path: null }); run('victory (resign)', HexFx.victory(host, { size: n, winPath: [], winner: 1 })); },
     defeat: function () { HexFx.cancel(host); var g = render(BLUE_WIN); var ls = []; for (var i = 0; i < n * n; i++) if (g.b[i] === 1) ls.push(i);

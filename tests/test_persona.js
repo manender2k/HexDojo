@@ -20,6 +20,9 @@ for (let l = 1; l <= 5; l++) {
   for (const k of ['name', 'title', 'blurb', 'colour', 'style']) ok(typeof p[k] === 'string' && p[k].length > 0, `${p.name}.${k} present`);
   ok(/^#[0-9a-f]{6}$/i.test(p.colour), `${p.name} colour is hex`);
   ok(p.blurb.length <= 100, `${p.name} blurb short`);
+  for (const k of ['bio', 'voice', 'humour']) ok(typeof p[k] === 'string' && p[k].length > 10 && p[k].length <= 110, `${p.name}.${k} present and short`);
+  ok(Array.isArray(p.catchphrases) && p.catchphrases.length >= 2, `${p.name} has catchphrases`);
+  ok(typeof P.remark(l, 'bridge', {}) === 'string', `${p.name} has a colour remark`);
   names.add(p.name); colours.add(p.colour);
   for (const size of [28, 96]) {
     const svg = p.avatar(size);

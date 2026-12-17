@@ -1,4 +1,4 @@
-/* Hex Dojo analysis engine.
+/* Hex Dojo analysis (the coach and the opponents' thinking).
  *
  * HexEngineCore (pure, no DOM): runs in the Web Worker, in Node (tests) and, as a fallback, on the page's main thread.
  *   - Search: MCTS + RAVE with bridge-saving playouts (as in HexCore.Search) plus a two-distance (Queenbee-style)
@@ -728,12 +728,11 @@ var HexEngineCore = (function () {
       var reply = after.ranked && after.ranked[0] ? cn(n, after.ranked[0].idx) : null;
       if (cls === 'swap') why = loss >= 0.1 ? 'The swap gave away about ' + pct(loss) + ': the opening stone was not strong enough to take.' : "Swapped Red's opening stone.";
       else if (cls === 'forced') why = 'Forced: the only way to stop ' + COL[3 - P] + ' connecting at ' + mvS + '.';
-      else if (cls === 'best' || cls === 'excellent') why = (cls === 'best' ? 'The engine agrees. ' : 'As good as the top choice. ') + (tgP ? whyText(n, P, playedIdx, tgP, null, true) : '');
-      else if (cls === 'good') why = (tgP ? whyText(n, P, playedIdx, tgP, null, true) : 'A sound move.') + (bestCell ? ' ' + bestCell + ' was a touch better.' : '');
+      else if (cls === 'best' || cls === 'excellent') why = (cls === 'best' ? 'Spot on. ' : 'Every bit as good as the sharpest move. ') + (tgP ? whyText(n, P, playedIdx, tgP, null, true) : '');
+      else if (cls === 'good') why = (tgP ? whyText(n, P, playedIdx, tgP, null, true) : 'A sound move.');
       else {
-        why = COL[P] + "'s chances fall from " + pct(mvBefore) + ' to ' + pct(mvAfter) + '.';
+        why = 'That let ' + COL[P] + "'s chances slip from " + pct(mvBefore) + ' to ' + pct(mvAfter) + '.';
         if (reply && !after.terminal) why += ' ' + COL[3 - P] + ' answers at ' + reply + '.';
-        if (bestCell) why += ' Better was ' + bestCell + '.';
       }
       out.push({ ply: i, m: mvS, by: by, evalBefore: round3(before.evalRed), evalAfter: round3(after.evalRed), best: bestCell,
         bestWinrate: round3(bestWr), playedWinrate: round3(mvAfter), loss: round3(loss), cls: cls, why: why.trim(), bestWhy: bestWhy, tags: tgP ? tgP.tags : [] });
@@ -761,7 +760,7 @@ var HexEngineCore = (function () {
     if (t) { var m = mv[t - 1]; s += ' ' + Lz + "'s game turned at move " + t + ', ' + m.m + (m.by === lk ? ', ' + (m.cls === 'inaccuracy' ? 'an ' : 'a ') + m.cls : ', a strong move by ' + W) + '.'; }
     var worst = null; mv.forEach(function (x) { if (!worst || x.loss > worst.loss) worst = x; });
     if (worst && worst.loss >= 0.1) s += ' The biggest swing was move ' + worst.ply + ', ' + worst.m + ' by ' + (worst.by === 'red' ? 'Red' : 'Blue') + ', which cost ' + pct(worst.loss) + (worst.best ? '; ' + worst.best + ' was better' : '') + '.';
-    else s += ' No big blunders: a clean game.';
+    else s += ' No big blunders. A clean, sharp game.';
     return s;
   }
 
@@ -834,7 +833,7 @@ if (typeof window !== 'undefined') {
       if (m.type === 'progress') { if (j.onProgress) try { j.onProgress(m.data); } catch (e) { /* UI error */ } return; }
       this.job = null;
       if (m.type === 'done') j.resolve(m.data);
-      else { var er = new Error(m.error && m.error.message || 'engine error'); er.cancelled = !!(m.error && m.error.cancelled); j.reject(er); }
+      else { var er = new Error(m.error && m.error.message || 'analysis failed'); er.cancelled = !!(m.error && m.error.cancelled); j.reject(er); }
     };
     Client.prototype._dispatch = function (j) {
       var self2 = this;

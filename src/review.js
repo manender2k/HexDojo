@@ -7,15 +7,29 @@
   var GKEY = 'hexdojo.games.v1', AKEY = 'hexdojo.analysis.v1', PKEY = 'hexdojo.review.prefs';
   var EDGES = { top: 'red', bottom: 'red', left: 'blue', right: 'blue' };
   var NAME = [null, 'red', 'blue'], CAP = [null, 'Red', 'Blue'];
+  /* human names, conventional marks (t = label, one = singular for counts, p = plural) */
   var CLS = {
-    best: { i: '!', t: 'Best', p: 'best' }, excellent: { i: '', t: 'Excellent', p: 'excellent' }, good: { i: '', t: 'Good', p: 'good' },
-    inaccuracy: { i: '?!', t: 'Inaccuracy', p: 'inaccuracies' }, mistake: { i: '?', t: 'Mistake', p: 'mistakes' }, blunder: { i: '??', t: 'Blunder', p: 'blunders' },
-    forced: { i: '', t: 'Forced', p: 'forced' }, swap: { i: '', t: 'Swap', p: 'swap' }
+    best: { i: '!', t: 'Sharpest', one: 'sharpest', p: 'sharpest' }, excellent: { i: '', t: 'Great', one: 'great', p: 'great' }, good: { i: '', t: 'Good', one: 'good', p: 'good' },
+    inaccuracy: { i: '?!', t: 'Wobbly', one: 'wobble', p: 'wobbles' }, mistake: { i: '?', t: 'Slip', one: 'slip', p: 'slips' }, blunder: { i: '??', t: 'Ouch', one: 'ouch', p: 'ouches' },
+    forced: { i: '', t: 'Only move', one: 'only move', p: 'only moves' }, swap: { i: '', t: 'Swap', one: 'swap', p: 'swaps' }
   };
-  var ORDER = ['best', 'excellent', 'good', 'inaccuracy', 'mistake', 'blunder', 'forced', 'swap'];
   var BAD = { inaccuracy: 1, mistake: 1, blunder: 1 };
   var GH = 170; function gw() { return window.innerWidth < 600 ? 480 : 900; } // advantage graph viewBox width: narrower on phones so it stays tall enough
-  var DEPTH = { quick: { t: 'Quick', ms: 200 }, normal: { t: 'Normal', ms: 550 }, deep: { t: 'Deep', ms: 1500 } };
+  var DEPTH = { quick: { t: 'Quick look', ms: 200 }, normal: { t: 'Careful', ms: 550 }, deep: { t: 'Deep dive', ms: 1500 } };
+  var MODE = { coach: 'Coached', match: 'Match', local: 'Same screen', online: 'Online', pasted: 'Pasted', shared: 'Shared', expert: 'Masters' };
+  /* lines for the board caption when a move is the sharpest on the board; {o} = opponent name */
+  var CAP_MINE = ['The sharpest move on the board.', 'Textbook. Somewhere a teacher just smiled.', 'Exactly the move. Of course it was.',
+    'That one belongs in a book.', 'Cold-blooded. The board approves.', 'Clean. Exactly right.'];
+  var CAP_THEIRS = ['Annoyingly good, {o}.', 'Fine. {o} found one.', '{o} had a moment there. Enjoy it, {o}.', 'Even {o} gets one right now and then.'];
+  var CAP_NEUTRAL = ['The sharpest move on the board.', 'Textbook.', 'Exactly the move.', 'That one belongs in a book.'];
+  /* old cached analyses (and engine text) may still talk like software: say it like a person */
+  function human(s) {
+    return String(s || '').replace(/The engine agrees\.\s*/g, 'Spot on. ').replace(/As good as the top choice\.\s*/g, 'As good as it gets. ')
+      .replace(/The engine's top choice/g, 'The sharpest move on the board').replace(/The engine slightly preferred/g, 'A hair sharper was')
+      .replace(/\b(the |an |a )?(engine|bot|AI|computer)('s)?\b/gi, function (m, art) { return (art ? art.charAt(0) === 'T' ? 'The ' : 'the ' : '') + 'study'; })
+      .replace(/in the search/g, 'on the board').trim();
+  }
+  function reducedMotion() { try { return window.matchMedia('(prefers-reduced-motion: reduce)').matches; } catch (e) { return false; } }
 
   var esc = function (s) { return String(s).replace(/&/g, '&amp;').replace(/</g, '&lt;').replace(/>/g, '&gt;').replace(/"/g, '&quot;'); };
   var $ = function (s, el) { return (el || document).querySelector(s); };
@@ -63,13 +77,13 @@
   function decodeShare(code) {
     var b = String(code).replace(/-/g, '+').replace(/_/g, '/'); while (b.length % 4) b += '=';
     var o = JSON.parse(atob(b));
-    if (!o || !(o.s >= 3 && o.s <= 19)) throw new Error('Bad board size');
+    if (!o || !(o.s >= 3 && o.s <= 19)) throw new Error('That board size does not look right.');
     return fromMoves(+o.s, !!o.w, o.m ? String(o.m).split(',') : [], 'share_');
   }
   function parsePaste(text, sizeSel, swapChk) {
     var toks = String(text).toLowerCase().replace(/\d+\.\s*/g, ' ').split(/[\s,;]+/).filter(Boolean);
     toks = toks.filter(function (t) { return t === 'swap' || /^[a-z]\d{1,2}$/.test(t); });
-    if (!toks.length) throw new Error('No moves found. Write cells like e5 d6 swap c3.');
+    if (!toks.length) throw new Error('No moves in there yet. Try cells like e5 d6 swap c3.');
     var size = +sizeSel;
     if (!size) { size = 5; toks.forEach(function (t) { if (t !== 'swap') { var p = C.parseCell(t); size = Math.max(size, p.c + 1, p.r + 1); } }); }
     return fromMoves(size, swapChk || toks.indexOf('swap') >= 0, toks, 'paste_');
@@ -89,7 +103,8 @@
     if (rec.mode === 'online') { if (p.red && p.red.kind === 'remote') return 2; if (p.blue && p.blue.kind === 'remote') return 1; }
     if (rh && !bh) return 1; if (bh && !rh) return 2; return 0;
   }
-  function pname(rec, col) { var p = rec.players && rec.players[NAME[col]]; return (p && p.name) || CAP[col]; }
+  /* older saved games stored names like "Ronin (bot L3)": show just the name */
+  function pname(rec, col) { var p = rec.players && rec.players[NAME[col]]; return ((p && p.name) || CAP[col]).replace(/\s*\((?:bot\s*)?L\d\)\s*$/i, ''); }
 
   /* ---------- analysis cache ---------- */
   function ckey(rec) { return rec.id + '|' + hash(rec.size + '|' + rec.moves.map(function (x) { return x.m; }).join(',')); }
@@ -124,7 +139,7 @@
     if (edgeDist === 1 && !mine) return 'sits on row 2, where an edge template links it to your edge';
     if (mine) return 'extends the chain from ' + mine;
     var mid = (n - 1) / 2; if (Math.abs(p.c - mid) + Math.abs(p.r - mid) <= 1.5) return 'claims the centre, which helps both directions';
-    return 'keeps the most winning chances in the search';
+    return 'keeps the most doors open';
   }
 
   /* ---------- fallback analyser (HexCore.Search, time-sliced) ---------- */
@@ -177,12 +192,12 @@
       else if (p === 1 && rec.swap) { cls = 'good'; loss = 0; }
       else if (b.threat >= 0 && ixOf(n, mv) === b.threat) { cls = 'forced'; loss = 0; }
       var d = describe(b.board, n, me, mv);
-      if (cls === 'swap') why = 'Swapped: the opening stone was strong enough to take over.';
+      if (cls === 'swap') why = 'Swapped: that opening stone was too good to leave to them.';
       else if (p === 1 && rec.swap) why = 'Opening move. With the swap rule on, aim for a balanced stone the opponent will not want to take over.';
-      else if (cls === 'forced') why = 'Forced: the opponent threatened to connect here next move.';
-      else if (cls === 'best') why = 'The engine\'s top choice: it ' + d + '.';
-      else if (!BAD[cls]) why = 'Solid. It ' + d + '. The engine slightly preferred ' + best + '.';
-      else why = 'This gave away ' + Math.round(loss * 100) + '% winning chances. It ' + d + ', but ' + best + ' was stronger.';
+      else if (cls === 'forced') why = 'The only move: the other side was about to connect right here.';
+      else if (cls === 'best') why = 'The sharpest move on the board: it ' + d + '.';
+      else if (!BAD[cls]) why = 'Solid. It ' + d + '. ' + best + ' was a hair sharper.';
+      else why = 'This let ' + Math.round(loss * 100) + '% of the chances slip. It ' + d + ', but ' + best + ' would have kept the door shut.';
       moves.push({ ply: p, m: mv, by: NAME[me], evalBefore: evals[p - 1], evalAfter: evals[p], best: best, bestWinrate: bestWr, playedWinrate: after,
         loss: loss, cls: cls, why: why, bestWhy: best + ' ' + bestWhy + '.', alts: (b.list || []).slice(0, 3) });
     }
@@ -219,12 +234,12 @@
   function biggest(an, side) { var b = null; an.moves.forEach(function (m) { if ((!side || m.by === side) && (!b || m.loss > b.loss)) b = m; }); return b; }
   function autoSummary(rec, an) {
     var w = rec.result && rec.result.winner, s = '';
-    if (w) s += CAP[w === 'red' ? 1 : 2] + ' won ' + (rec.result.reason === 'resign' ? 'by resignation' : rec.result.reason === 'timeout' ? 'on time' : 'by connection') + ' after ' + rec.moves.length + ' moves. ';
-    else s += 'Unfinished game of ' + rec.moves.length + ' moves; the engine favours ' + (an.evals[an.evals.length - 1] >= 0.5 ? 'Red' : 'Blue') + '. ';
-    s += 'Accuracy: Red ' + an.accuracy.red + ', Blue ' + an.accuracy.blue + '. ';
+    if (w) s += CAP[w === 'red' ? 1 : 2] + ' took it ' + (rec.result.reason === 'resign' ? 'by resignation' : rec.result.reason === 'timeout' ? 'on time' : 'by connection') + ' after ' + rec.moves.length + ' moves. ';
+    else s += 'Unfinished after ' + rec.moves.length + ' moves, with ' + (an.evals[an.evals.length - 1] >= 0.5 ? 'Red' : 'Blue') + ' looking better. ';
+    s += 'Precision: Red ' + an.accuracy.red + ', Blue ' + an.accuracy.blue + '. ';
     var b = biggest(an);
-    if (b && b.loss >= 0.1) s += 'The biggest swing was move ' + b.ply + ' (' + b.m + ' by ' + CAP[b.by === 'red' ? 1 : 2] + '), which gave away ' + Math.round(b.loss * 100) + '%.';
-    else s += 'No big blunders: the game was decided by small edges.';
+    if (b && b.loss >= 0.1) s += 'The biggest swing was move ' + b.ply + ' (' + b.m + ' by ' + CAP[b.by === 'red' ? 1 : 2] + '), worth ' + Math.round(b.loss * 100) + '%.';
+    else s += 'No big slips: small edges decided it.';
     return s;
   }
   function keyMoments(an) {
@@ -276,7 +291,66 @@
     if (!S.game) return;
     p = Math.max(0, Math.min(S.game.moves.length, p));
     if (p === S.ply && $('#rv-board') && $('#rv-board').innerHTML) return;
-    S.ply = p; paintPly();
+    S.ply = p; paintPly(); scheduleCel();
+  }
+
+  /* ---------- celebrating great moves ----------
+     Fires once the review has rested on a ply for ~180 ms (so scrubbing stays quiet), never while the graph is dragged. */
+  var cel = { t: null, capT: null, n: 0, fx: false };
+  function myWr(a) { var e = a.evalBefore != null ? a.evalBefore : (S.an.evals[a.ply - 1]); if (e == null) return 0.5; return moverOf(a.ply) === 1 ? e : 1 - e; }
+  function onlyMove(a) { var l = a.alts; return !!(l && l.length > 1 && l[0].winrate - l[1].winrate >= 0.1); }
+  function sharp(a) { var w = myWr(a); return w > 0.12 && w < 0.88; }
+  function celKind(a, me) {
+    if (!a || a.m === 'swap') return null;
+    var mover = moverOf(a.ply), mine = !me || me === mover;
+    if (a.cls === 'best') return mine ? 'best' : 'theirs';
+    if (a.cls === 'excellent' && mine) return 'great';
+    if (BAD[a.cls] && me && me === mover) return 'slip';
+    return null;
+  }
+  function scheduleCel() {
+    clearTimeout(cel.t); cel.t = null;
+    if (cel.fx) { cel.fx = false; var host = $('#rv-board'); if (window.HexFx && HexFx.cancel && host) try { HexFx.cancel(host); } catch (e) { /* ignore */ } }
+    var c = S.sec && $('.rv-cap', S.sec); if (c) c.classList.remove('on');
+    if (S.sec) S.sec.querySelectorAll('.rv-mv.rv-pop, .rv-mv.rv-soft').forEach(function (b) { b.classList.remove('rv-pop', 'rv-soft'); });
+    if (S.drag) return;
+    cel.t = setTimeout(celebrate, 180);
+  }
+  function restart(el, cls) { if (!el) return; el.classList.remove(cls); void el.offsetWidth; el.classList.add(cls); }
+  function celebrate() {
+    cel.t = null;
+    if (!S.game || !S.an || S.view !== 'game' || !S.sec || !S.sec.classList.contains('on')) return;
+    var k = S.ply, a = k > 0 ? S.an.moves[k - 1] : null, me = meOf(S.game), kind = celKind(a, me);
+    if (!kind) return;
+    var head = $('#rv-info .rv-mvhead'), btn = $('#rv-moves .rv-mv[data-ply="' + k + '"]');
+    if (kind === 'slip') { if (head) head.classList.add('rv-soft'); if (btn) btn.classList.add('rv-soft'); return; }
+    var host = $('#rv-board'), mover = moverOf(k), big = kind === 'best' && (sharp(a) || onlyMove(a));
+    if (window.HexFx && typeof HexFx.moment === 'function' && host) {
+      try { cel.fx = true; Promise.resolve(HexFx.moment(host, { kind: 'brilliant', cell: a.m, colour: mover, size: S.game.size })).then(function () { cel.fx = false; }, function () { cel.fx = false; }); } catch (e) { cel.fx = false; }
+    }
+    restart(head, kind === 'theirs' ? 'rv-glow-soft' : 'rv-glow');
+    if (btn) { S.sec.querySelectorAll('.rv-mv.rv-pop').forEach(function (b) { b.classList.remove('rv-pop'); }); restart(btn, 'rv-pop'); }
+    var dot = $('#rv-graph .rv-g-dot'), svg = $('#rv-graph svg');
+    if (dot && svg && !reducedMotion()) {
+      var pc = document.createElementNS('http://www.w3.org/2000/svg', 'circle');
+      pc.setAttribute('class', 'rv-g-pulse' + (kind === 'theirs' ? ' soft' : '')); pc.setAttribute('cx', dot.getAttribute('cx')); pc.setAttribute('cy', dot.getAttribute('cy')); pc.setAttribute('r', '5');
+      svg.insertBefore(pc, dot);
+    }
+    if (kind === 'best' || kind === 'theirs') caption(kind === 'theirs' ? CAP_THEIRS : me ? CAP_MINE : CAP_NEUTRAL, kind === 'theirs', onlyMove(a) && sharp(a));
+    if (kind !== 'theirs' && window.HexSfx && typeof HexSfx.play === 'function') {
+      try { HexSfx.play(big ? 'brilliant' : 'good', { intensity: big ? 0.8 : 0.5, pitch: 0.5 }); } catch (e) { /* ignore */ }
+    }
+  }
+  function caption(pool, theirs, only) {
+    var row = $('.rv-boardrow', S.sec); if (!row) return;
+    var c = $('.rv-cap', row);
+    if (!c) { c = document.createElement('div'); c.className = 'rv-cap'; c.setAttribute('role', 'status'); c.setAttribute('aria-live', 'polite'); row.appendChild(c); }
+    var line = only && !theirs ? 'The only move, and you found it.' : pool[cel.n++ % pool.length];
+    var opp = S.game ? pname(S.game, moverOf(S.ply)) : 'They';
+    c.textContent = line.replace(/\{o\}/g, opp);
+    c.classList.toggle('theirs', !!theirs);
+    restart(c, 'on');
+    clearTimeout(cel.capT); cel.capT = setTimeout(function () { c.classList.remove('on'); }, 2600);
   }
   function onKey(e) {
     if (!S.sec || !S.sec.classList.contains('on') || S.view !== 'game') return;
@@ -292,37 +366,47 @@
 
   /* ---------- painting: list screen ---------- */
   function fmtDate(t) { try { return new Date(t).toLocaleString(undefined, { month: 'short', day: 'numeric', hour: '2-digit', minute: '2-digit' }); } catch (e) { return ''; } }
+  /* the player's view of a result: "+18" / "−12" when a rating change is on the record, else "+" / "−" */
+  function ratingDelta(rec) { var d = rec.ratingDelta; if (typeof d !== 'number' && rec.rating && typeof rec.rating.delta === 'number') d = rec.rating.delta; return typeof d === 'number' && isFinite(d) ? Math.round(d) : null; }
   function resultFor(rec) {
-    var w = rec.result && rec.result.winner; if (!w) return { t: 'Unfinished', c: '' };
-    var me = meOf(rec), wc = w === 'red' ? 1 : 2;
-    if (me) return wc === me ? { t: 'Won', c: 'win' } : { t: 'Lost', c: 'loss' };
-    return { t: CAP[wc] + ' won', c: '' };
+    var w = rec.result && rec.result.winner, why = rec.result && rec.result.reason;
+    if (!w) return { t: '·', c: '', long: 'Unfinished. The board is still waiting.', title: 'Unfinished' };
+    var me = meOf(rec), wc = w === 'red' ? 1 : 2, d = ratingDelta(rec);
+    if (me) {
+      var won = wc === me, opp = pname(rec, 3 - me);
+      var mark = d != null && (d !== 0 || !won) ? (d >= 0 ? '+' : '−') + Math.abs(d) : won ? '+' : '−';
+      var long = won ? (why === 'resign' ? opp + ' resigned. Wise.' : why === 'timeout' ? opp + '’s clock gave up first.' : 'You connected. They never stood a chance.')
+        : (why === 'resign' ? 'You resigned. A strategic retreat.' : why === 'timeout' ? 'The clock beat you, not ' + opp + '.' : opp + ' got lucky this time.');
+      return { t: mark, c: won ? 'win' : 'loss', long: long, title: won ? 'Your game' : 'Their lucky day' };
+    }
+    return { t: '', c: 'neutral ' + NAME[wc], long: CAP[wc] + ' connected' + (why === 'resign' ? ' (resignation)' : why === 'timeout' ? ' (on time)' : '') + '.', title: CAP[wc] + ' took it', who: wc };
   }
   function gameRow(rec, i, list) {
-    var me = meOf(rec), an = getCache(rec), res = resultFor(rec);
-    var opp = me ? pname(rec, 3 - me) : pname(rec, 1) + ' vs ' + pname(rec, 2);
-    var acc = an ? (me ? '<span class="rv-acc-chip" title="Your accuracy">' + Math.round(an.accuracy[NAME[me]]) + '</span>' : '<span class="rv-acc-chip" title="Accuracy, Red / Blue">' + Math.round(an.accuracy.red) + ' / ' + Math.round(an.accuracy.blue) + '</span>') : '<span class="rv-acc-chip none">not analysed</span>';
-    return '<button class="rv-game" data-list="' + list + '" data-i="' + i + '">' +
-      '<span class="rv-res ' + res.c + '">' + esc(res.t) + '</span>' +
-      '<span class="rv-gmain"><b>' + esc(rec.title || ((me ? 'vs ' : '') + opp)) + '</b><span class="small muted">' +
-      esc([rec.started ? fmtDate(rec.started) : '', rec.mode || '', rec.size + 'x' + rec.size, rec.moves.length + ' moves'].filter(Boolean).join(' · ')) + (me ? ' · you: ' + dot(me) : '') + '</span></span>' + acc + '</button>';
+    var me = meOf(rec), an = getCache(rec), res = resultFor(rec), size = rec.size + '×' + rec.size;
+    var who = rec.title || (me ? pname(rec, 3 - me) : pname(rec, 1) + ' vs ' + pname(rec, 2));
+    var acc = an ? (me ? '<span class="rv-acc-chip" title="Your precision">' + Math.round(an.accuracy[NAME[me]]) + '%</span>' : '<span class="rv-acc-chip" title="Precision, Red / Blue">' + Math.round(an.accuracy.red) + ' / ' + Math.round(an.accuracy.blue) + '</span>') : '<span class="rv-acc-chip none">not studied yet</span>';
+    var mark = res.who ? dot(res.who) : esc(res.t);
+    return '<button class="rv-game" data-list="' + list + '" data-i="' + i + '" title="' + esc(res.long) + '">' +
+      '<span class="rv-res ' + res.c + '">' + mark + '</span>' +
+      '<span class="rv-gmain"><b>' + esc(who) + ' <span class="rv-gsize">· ' + size + '</span></b><span class="small muted">' +
+      esc([rec.started ? fmtDate(rec.started) : '', MODE[rec.mode] || '', rec.moves.length + ' moves'].filter(Boolean).join(' · ')) + (me ? ' <span class="rv-you">· you ' + dot(me) + '</span>' : '') + '</span></span>' + acc + '</button>';
   }
   function renderList() {
     S.view = 'list'; stopAuto();
     var sv = savedGames().map(normRecord), ex = expertGames();
     S.lists = { saved: sv, expert: ex };
-    var h = '<div class="rv-listgrid"><div><h2 class="rv-pagetitle">Game review</h2>' +
-      '<p class="muted rv-lede">Pick a game to see where it was won and lost, move by move.</p>' +
+    var h = '<div class="rv-listgrid"><div><h2 class="rv-pagetitle">Your games</h2>' +
+      '<p class="muted rv-lede">Pick one. We’ll show you the brilliant bits, and where the board was unfair to you.</p>' +
       (sv.length ? '<div class="rv-games">' + sv.map(function (g, i) { return gameRow(g, i, 'saved'); }).join('') + '</div>' :
-        '<div class="rv-empty"><p>No games yet. Every game you finish lands here with a full move-by-move report: where you started losing, the better move, and how the advantage swung.</p>' +
+        '<div class="rv-empty"><p>Your legend starts with one game. Finish it and it lands here, move by move: your sharpest ideas, the turning point, and who was ahead when.</p>' +
         (window.DojoViews.arena ? '<p><button class="btn primary" data-a="arena">Play a game</button></p>' : '') + '</div>') + '</div>' +
-      '<div><div class="card"><h3>Analyse any game</h3><p class="small muted">Paste moves separated by spaces, for example <code>e5 swap c3 d4</code>. Move numbers are ignored.</p>' +
+      '<div><div class="card"><h3>Study any game</h3><p class="small muted">Paste moves separated by spaces, for example <code>e5 swap c3 d4</code>. Move numbers are ignored.</p>' +
       '<textarea id="rv-paste" class="rv-paste" rows="3" placeholder="e5 swap c3 d4 ..."></textarea>' +
       '<div class="row" style="margin-top:6px"><label class="f">Board<select id="rv-psize"><option value="0">auto</option>' + [5, 7, 9, 11, 13, 19].map(function (s) { return '<option value="' + s + '">' + s + ' x ' + s + '</option>'; }).join('') + '</select></label>' +
-      '<label class="row small"><input type="checkbox" id="rv-pswap"> swap rule</label><button class="btn primary" data-a="paste">Analyse</button></div>' +
+      '<label class="row small"><input type="checkbox" id="rv-pswap"> swap rule</label><button class="btn primary" data-a="paste">Study it</button></div>' +
       (S.pasteErr ? '<div class="fb bad">' + esc(S.pasteErr) + '</div>' : '') +
-      '<p class="small muted" style="margin-bottom:0">Got a review link? Open it in this browser and it lands here directly.</p></div>' +
-      (ex.length ? '<div class="rv-expert"><h3>Expert games</h3><div class="rv-games">' + ex.map(function (g, i) { return gameRow(g, i, 'expert'); }).join('') + '</div></div>' : '') +
+      '<p class="small muted" style="margin-bottom:0">Got a review link from a friend? Open it here and it lands straight on the board.</p></div>' +
+      (ex.length ? '<div class="rv-expert"><h3>Games from the masters</h3><div class="rv-games">' + ex.map(function (g, i) { return gameRow(g, i, 'expert'); }).join('') + '</div></div>' : '') +
       '</div></div>';
     S.sec.innerHTML = h;
     S.sec.querySelectorAll('.rv-game').forEach(function (b) { b.onclick = function () { openGame(S.lists[b.getAttribute('data-list')][+b.getAttribute('data-i')]); }; });
@@ -342,7 +426,7 @@
     S.game = normRecord(rec); S.an = getCache(S.game); S.shareLink = ''; S.msg = ''; S.only = false;
     var N = S.game.moves.length; S.ply = typeof ply === 'number' && isFinite(ply) ? Math.max(0, Math.min(N, Math.round(ply))) : N;
     renderGame();
-    if (!S.an) startAnalysis();
+    if (!S.an) startAnalysis(); else if (typeof ply === 'number') scheduleCel();
     if (typeof ply === 'number') setTimeout(function () { var bc = $('.rv-boardcard'); if (bc && S.view === 'game' && bc.getBoundingClientRect().top > window.innerHeight * 0.6) bc.scrollIntoView({ block: 'start', behavior: 'smooth' }); }, 60);
     var code = encodeShare(S.game);
     setTimeout(function () { try { if (S.view === 'game' && S.sec.classList.contains('on')) history.replaceState(null, '', '#review=' + code); } catch (e) { /* file:// */ } }, 0);
@@ -350,26 +434,25 @@
   function renderGame() {
     S.view = 'game';
     var rec = S.game, me = meOf(rec), res = resultFor(rec);
-    var title = rec.title || (pname(rec, 1) + ' vs ' + pname(rec, 2));
-    var reason = rec.result && rec.result.reason ? { connection: 'by connection', resign: 'by resignation', timeout: 'on time' }[rec.result.reason] || '' : '';
-    var meta = [dot(1) + ' ' + esc(pname(rec, 1)) + (me === 1 ? ' (you)' : '') + ' &nbsp;vs&nbsp; ' + dot(2) + ' ' + esc(pname(rec, 2)) + (me === 2 ? ' (you)' : ''),
-      rec.size + 'x' + rec.size + (rec.swap ? ', swap' : ''), '<span class="rv-res ' + res.c + '">' + esc(res.t) + (reason && res.t !== 'Unfinished' ? ' ' + reason : '') + '</span>'];
+    var title = rec.title || (me ? 'You vs ' + pname(rec, 3 - me) : pname(rec, 1) + ' vs ' + pname(rec, 2));
+    var meta = [dot(1) + ' ' + esc(pname(rec, 1)) + (me === 1 && !/^you$/i.test(pname(rec, 1)) ? ' (you)' : '') + ' &nbsp;vs&nbsp; ' + dot(2) + ' ' + esc(pname(rec, 2)) + (me === 2 && !/^you$/i.test(pname(rec, 2)) ? ' (you)' : ''),
+      rec.size + '\u00d7' + rec.size + (rec.swap ? ', swap' : ''), '<span class="rv-res ' + res.c + '">' + (me && res.c ? '<b>' + esc(res.t) + '</b> ' + ({ connection: 'by connection', resign: 'by resignation', timeout: 'on time' }[rec.result.reason] || '') : esc(res.long)) + '</span>'];
     S.sec.innerHTML = '<div class="rv-top"><button class="btn ghost rv-back" data-a="back">&lsaquo; All games</button>' +
       '<div class="rv-topline"><div class="rv-title"><h2>' + esc(title) + '</h2><p class="small muted">' + meta.join(' &middot; ') + '</p></div>' +
-      '<div class="rv-tools"><label class="rv-depth small muted">Depth <select id="rv-depth" title="Analysis depth">' + Object.keys(DEPTH).map(function (d) { return '<option value="' + d + '"' + (d === S.depth ? ' selected' : '') + '>' + DEPTH[d].t + '</option>'; }).join('') + '</select></label>' +
-      '<button class="btn ghost small" data-a="analyse">' + (S.an ? 'Re-analyse' : 'Analyse') + '</button><button class="btn ghost small" data-a="share">Share</button>' +
-      (window.DojoViews.arena ? '<button class="btn small rv-again" data-a="again" title="Start a new game with the same settings">Play again</button>' : '') + '</div></div>' +
+      '<div class="rv-tools"><label class="rv-depth small muted">Look <select id="rv-depth" title="How closely to study the game">' + Object.keys(DEPTH).map(function (d) { return '<option value="' + d + '"' + (d === S.depth ? ' selected' : '') + '>' + DEPTH[d].t + '</option>'; }).join('') + '</select></label>' +
+      '<button class="btn ghost small" data-a="analyse">' + (S.an ? 'Study again' : 'Study') + '</button><button class="btn ghost small" data-a="share">Share</button>' +
+      (window.DojoViews.arena ? '<button class="btn small rv-again" data-a="again" title="Same settings, fresh board">Rematch</button>' : '') + '</div></div>' +
       '<div id="rv-prog"></div><div id="rv-sharebox"></div></div>' +
       '<section class="rv-report" id="rv-head"></section>' +
       '<section class="rv-graphwrap" id="rv-graphcard"><div class="rv-h"><h3>Advantage</h3><span class="small muted" id="rv-gcap"></span></div><div id="rv-graph" class="rv-graph"></div><div id="rv-tlabels" class="rv-tlabels"></div></section>' +
       '<div class="rv-grid"><div class="rv-boardcard">' +
-      '<div class="rv-boardrow"><div class="rv-evalbar" id="rv-evalbar" title="Winning chances"><i></i><span></span></div><div id="rv-board" class="rv-board"></div></div>' +
+      '<div class="rv-boardrow"><div class="rv-evalbar" id="rv-evalbar" title="Who is ahead"><i></i><span></span></div><div id="rv-board" class="rv-board"></div></div>' +
       '<div class="rv-nav"><button class="btn" data-a="first" title="First (Home)">&laquo;</button><button class="btn" data-a="prev" title="Previous (&larr;)">&lsaquo;</button>' +
       '<span class="rv-plyno" id="rv-plyno"></span><button class="btn" data-a="next" title="Next (&rarr;)">&rsaquo;</button><button class="btn" data-a="last" title="Last (End)">&raquo;</button>' +
       '<button class="btn ghost" id="rv-auto" data-a="auto">Autoplay</button></div>' +
       '<div id="rv-info" class="rv-info"></div>' +
       '<div class="rv-toggles small"><label><input type="checkbox" id="rv-tbest"' + (S.showBest ? ' checked' : '') + '> Show better move</label><label><input type="checkbox" id="rv-tnum"' + (S.numbers ? ' checked' : '') + '> Move numbers</label></div></div>' +
-      '<div class="rv-side"><div class="rv-movescard"><div class="rv-h"><h3>Moves</h3><label class="small muted"><input type="checkbox" id="rv-only"' + (S.only ? ' checked' : '') + '> Only ' + (me ? 'my ' : '') + 'mistakes</label></div><div id="rv-moves" class="rv-moves"></div></div>' +
+      '<div class="rv-side"><div class="rv-movescard"><div class="rv-h"><h3>Moves</h3><label class="small muted"><input type="checkbox" id="rv-only"' + (S.only ? ' checked' : '') + '> Only ' + (me ? 'my ' : 'the ') + 'slips</label></div><div id="rv-moves" class="rv-moves"></div></div>' +
       '<div class="rv-momentscard" id="rv-moments"></div></div></div>';
     var A = function (a, f) { var b = $('[data-a="' + a + '"]', S.sec); if (b) b.onclick = f; };
     A('back', function () { cancelJob(); renderList(); try { history.replaceState(null, '', '#review'); } catch (e) { /* ignore */ } });
@@ -394,10 +477,10 @@
 
   function paintProgress() {
     var h = $('#rv-prog'); if (!h) return;
-    if (S.job) h.innerHTML = '<div class="rv-progrow"><span class="small muted">Analysing (' + DEPTH[S.depth].t.toLowerCase() + ')… ' + Math.round(S.prog * 100) + '%</span>' +
-      '<div class="bar rv-bar"><i style="width:' + Math.round(S.prog * 100) + '%"></i></div><button class="btn ghost small" id="rv-cancel">Cancel</button></div>';
+    if (S.job) h.innerHTML = '<div class="rv-progrow"><span class="small muted">Studying your game… ' + Math.round(S.prog * 100) + '%</span>' +
+      '<div class="bar rv-bar"><i style="width:' + Math.round(S.prog * 100) + '%"></i></div><button class="btn ghost small" id="rv-cancel">Stop</button></div>';
     else h.innerHTML = S.msg ? '<div class="fb bad">' + esc(S.msg) + '</div>' : '';
-    var c = $('#rv-cancel'); if (c) c.onclick = function () { cancelJob(); S.partial = null; S.msg = 'Analysis cancelled.'; renderGame(); };
+    var c = $('#rv-cancel'); if (c) c.onclick = function () { cancelJob(); S.partial = null; S.msg = 'Study paused. Hit Study whenever you like.'; renderGame(); };
   }
 
   function curEvals() { return S.an ? S.an.evals : (S.partial || []); }
@@ -426,26 +509,26 @@
     var g = $('#rv-graph'); if (!g) return;
     g.innerHTML = graphSVG();
     var ev = curEvals(), cap = $('#rv-gcap');
-    if (cap) cap.textContent = ev[S.ply] != null ? 'Red ' + pct(ev[S.ply]) + ' · Blue ' + pct(1 - ev[S.ply]) : (S.job ? 'computing…' : 'not analysed');
+    if (cap) cap.textContent = ev[S.ply] != null ? 'Red ' + pct(ev[S.ply]) + ' · Blue ' + pct(1 - ev[S.ply]) : (S.job ? 'studying…' : 'not studied yet');
     var tl = $('#rv-tlabels'); if (!tl) return;
     var an = S.an, h = '';
     if (an && an.turning) ['red', 'blue'].forEach(function (s) {
       var t = an.turning[s]; if (t == null || !an.moves[t - 1]) return;
       var c = culprit(an, s, t);
-      if (!c) { h += '<span class="rv-tlab ' + s + '">' + esc(sideLabel(s)) + ' behind from the opening</span>'; return; }
-      h +='<button class="rv-tlab ' + s + '" data-ply="' + c.ply + '">' + esc(sideLabel(s)) + ' started losing at move ' + c.ply + ' (' + esc(c.m) + ')</button>';
+      if (!c) { h += '<span class="rv-tlab ' + s + '">' + esc(sideLabel(s)) + (sideLabel(s) === 'You' ? ' were' : ' was') + ' uphill from the opening</span>'; return; }
+      h +='<button class="rv-tlab ' + s + '" data-ply="' + c.ply + '">' + (sideLabel(s) === 'You' ? 'The tide turned at move ' + c.ply + ' (' + esc(c.m) + ')' : esc(sideLabel(s)) + ' started to crack at move ' + c.ply + ' (' + esc(c.m) + ')') + '</button>';
     });
     tl.innerHTML = h;
     tl.querySelectorAll('[data-ply]').forEach(function (b) { b.onclick = function () { stopAuto(); go(+b.getAttribute('data-ply')); }; });
   }
-  function sideLabel(s) { var me = meOf(S.game), c = s === 'red' ? 1 : 2; return me === c ? 'You' : me ? 'Your opponent' : pname(S.game, c); }
+  function sideLabel(s) { var me = meOf(S.game), c = s === 'red' ? 1 : 2; return me === c ? 'You' : pname(S.game, c); }
   function bindGraph() {
     var g = $('#rv-graph'); if (!g) return;
     var down = false;
     var at = function (e) { var r = g.getBoundingClientRect(), N = S.game.moves.length, x = (e.clientX - r.left) / r.width; stopAuto(); go(Math.round(Math.max(0, Math.min(1, (x * gw() - 6) / (gw() - 12))) * N)); };
-    g.addEventListener('pointerdown', function (e) { down = true; try { g.setPointerCapture(e.pointerId); } catch (x) { /* ignore */ } at(e); e.preventDefault(); });
+    g.addEventListener('pointerdown', function (e) { down = true; S.drag = true; try { g.setPointerCapture(e.pointerId); } catch (x) { /* ignore */ } at(e); e.preventDefault(); });
     g.addEventListener('pointermove', function (e) { if (down) at(e); });
-    var up = function () { down = false; };
+    var up = function () { if (!down) return; down = false; S.drag = false; scheduleCel(); };
     g.addEventListener('pointerup', up); g.addEventListener('pointercancel', up);
   }
 
@@ -481,50 +564,76 @@
   function paintInfo() {
     var h = $('#rv-info'); if (!h) return;
     var rec = S.game, k = S.ply, an = S.an, ev = curEvals()[k], out = '';
-    if (k === 0) out = '<div class="rv-mvhead"><span>Start position. ' + dot(1) + ' Red to move.</span></div>' + (ev != null ? '<p class="small muted">Red ' + pct(ev) + ' to win.</p>' : '');
+    if (k === 0) out = '<div class="rv-mvhead"><span>An empty board. ' + dot(1) + ' Red to move.</span></div>' + (ev != null ? '<p class="small muted">Red ' + pct(ev) + ', Blue ' + pct(1 - ev) + '. Anything can happen.</p>' : '');
     else {
       var mvr = moverOf(k), m = rec.moves[k - 1].m, a = an && an.moves[k - 1];
       out = '<div class="rv-mvhead"><span>' + k + '. ' + dot(mvr) + ' ' + esc(pname(rec, mvr)) + ' played ' + cn(m) + badge(a && a.cls) + '</span>' +
         (a ? '<span class="rv-cls rv-t-' + a.cls + '">' + CLS[a.cls].t + (a.loss >= 0.02 ? ', −' + Math.round(a.loss * 100) + '%' : '') + '</span>' : '') + '</div>';
       if (a) {
-        out += '<p class="rv-why">' + esc(a.why || '') + '</p>';
-        if (a.best && a.best !== a.m && a.cls !== 'swap' && a.cls !== 'forced') out += '<p class="rv-bestline">Better was ' + cn(a.best) + (a.bestWinrate != null ? ' <span class="muted small">(' + pct(a.bestWinrate) + ' for ' + CAP[mvr] + ' instead of ' + pct(a.playedWinrate != null ? a.playedWinrate : 0) + ')</span>' : '') + (a.bestWhy ? '. ' + esc(a.bestWhy) : '') + '</p>';
-        if (a.alts && a.alts.length > 1) out += '<p class="small muted">Engine candidates: ' + a.alts.map(function (x) { return esc(x.cell) + ' ' + pct(x.winrate); }).join(', ') + '</p>';
-      } else if (S.job) out += '<p class="small muted">Analysing…</p>';
+        out += '<p class="rv-why">' + esc(human(a.why)) + '</p>';
+        if (a.best && a.best !== a.m && a.cls !== 'swap' && a.cls !== 'forced') out += '<p class="rv-bestline">Sharper was ' + cn(a.best) + (a.bestWinrate != null ? ' <span class="muted small">(' + pct(a.bestWinrate) + ' for ' + CAP[mvr] + ' instead of ' + pct(a.playedWinrate != null ? a.playedWinrate : 0) + ')</span>' : '') + (a.bestWhy ? '. ' + esc(human(a.bestWhy)) : '') + '</p>';
+        if (a.alts && a.alts.length > 1) out += '<p class="small muted">Also worth a look: ' + a.alts.map(function (x) { return esc(x.cell) + ' ' + pct(x.winrate); }).join(', ') + '</p>';
+      } else if (S.job) out += '<p class="small muted">Studying…</p>';
     }
     var over = C.winner(C.positionAt(rec, k).board, rec.size);
     var retry = k > 0 && an && an.moves[k - 1] && BAD[an.moves[k - 1].cls];
-    out += '<div class="row rv-pracrow">' + (retry ? practiseBtns(k - 1, 'Retry this move') : '') + (!over ? practiseBtns(k, 'Practise from here', retry ? 'ghost small' : 'small') : '') + '</div>';
+    out += '<div class="row rv-pracrow">' + (retry ? practiseBtns(k - 1, 'Try this move again') : '') + (!over ? practiseBtns(k, 'Practise from here', retry ? 'ghost small' : 'small') : '') + '</div>';
     h.innerHTML = out; bindPractise(h);
   }
 
   function paintHead() {
     var h = $('#rv-head'); if (!h) return;
     var rec = S.game, an = S.an, me = meOf(rec);
-    if (!an) { h.innerHTML = quickHead(rec, me) + (S.job ? '' : '<button class="btn primary" data-a="analyse2">Analyse this game</button>'); var b = $('[data-a="analyse2"]', h); if (b) b.onclick = startAnalysis; return; }
-    var acc = function (c) { var sd = NAME[c], nm2 = pname(rec, c); return '<div class="rv-accbox ' + sd + (me === c ? ' me' : '') + '"><span class="rv-accn">' + an.accuracy[sd].toFixed(1) + '</span><span class="small muted">' + dot(c) + ' ' + esc(me === c ? 'Your' : nm2 + (/s$/i.test(nm2) ? '’' : '’s')) + ' accuracy</span></div>'; };
-    var line = function (c) {
-      var cnt = an.counts[NAME[c]] || {}, parts = ['inaccuracy', 'mistake', 'blunder'].map(function (k) { var v = cnt[k] || 0; return '<span class="' + (v ? 'rv-t-' + k : 'muted') + '">' + v + ' ' + (v === 1 ? CLS[k].t.toLowerCase() : CLS[k].p) + '</span>'; });
-      return '<span>' + dot(c) + ' ' + parts.join(', ') + '</span>';
+    if (!an) { h.innerHTML = quickHead(rec, me) + (S.job ? '' : '<button class="btn primary" data-a="analyse2">Study this game</button>'); var b = $('[data-a="analyse2"]', h); if (b) b.onclick = startAnalysis; return; }
+    var acc = function (c) {
+      var sd = NAME[c], nm2 = pname(rec, c), v = an.accuracy[sd], mine = me === c;
+      return '<div class="rv-accbox ' + sd + (mine ? ' me' : '') + '"><span class="small muted">' + dot(c) + ' ' + esc(mine ? 'Your precision' : nm2 + (/s$/i.test(nm2) ? '\u2019' : '\u2019s') + ' precision') + '</span>' +
+        '<span class="rv-accn">' + (v == null ? '\u2013' : Math.round(v) + '<small>%</small>') + '</span></div>';
     };
-    h.innerHTML = verdict(rec, an, me) + '<div class="rv-accrow">' + acc(1) + acc(2) + '</div>' +
-      '<p class="rv-countline small">' + line(1) + line(2) + '</p>';
+    var line = function (c) {
+      var cnt = an.counts[NAME[c]] || {}, good = (cnt.best || 0) + (cnt.excellent || 0);
+      var parts = ['inaccuracy', 'mistake', 'blunder'].map(function (k) { var v = cnt[k] || 0; return v ? '<span class="rv-t-' + k + '">' + v + ' ' + (v === 1 ? CLS[k].one : CLS[k].p) + '</span>' : ''; }).filter(Boolean);
+      var lead = good ? '<span class="rv-t-best">' + good + ' sharp</span>' : '';
+      return '<span>' + dot(c) + ' ' + [lead].concat(parts.length ? parts : ['<span class="muted">not a single slip</span>']).filter(Boolean).join(', ') + '</span>';
+    };
+    h.innerHTML = verdict(rec, an, me) + '<div class="rv-accrow">' + (me ? acc(me) + acc(3 - me) : acc(1) + acc(2)) + '</div>' +
+      '<p class="rv-countline small">' + (me ? line(me) + line(3 - me) : line(1) + line(2)) + '</p>' + reel(an, me);
     bindPractise(h);
-    h.querySelectorAll('[data-ply]').forEach(function (b) { b.onclick = function () { stopAuto(); go(+b.getAttribute('data-ply')); var bc = $('.rv-boardcard'); if (bc) bc.scrollIntoView({ behavior: 'smooth', block: 'start' }); }; });
+    var toBoard = function () { var bc = $('.rv-boardcard'); if (bc && bc.getBoundingClientRect().top > window.innerHeight * 0.55) bc.scrollIntoView({ behavior: 'smooth', block: 'start' }); };
+    h.querySelectorAll('[data-ply]').forEach(function (b) {
+      b.onclick = function () { stopAuto(); var p = +b.getAttribute('data-ply'); if (p === S.ply) scheduleCel(); else go(p); toBoard(); };
+    });
   }
-  /* Before the engine finishes: say what is already known (result, length, time) so the first screen is useful at once. */
+  /* "Your best moments": the player's sharpest/great moves in positions that were still in the balance, up to 5 */
+  function bestMoments(an, me) {
+    var c = an.moves.filter(function (m) {
+      if (m.m === 'swap' || (m.cls !== 'best' && m.cls !== 'excellent')) return false;
+      if (me && moverOf(m.ply) !== me) return false;
+      var w = myWr(m); return w > 0.05 && w < 0.97;
+    });
+    var score = function (m) { var w = myWr(m), gain = Math.max(0, (moverOf(m.ply) === 1 ? an.evals[m.ply] : 1 - an.evals[m.ply]) - w); return (1 - Math.abs(w - 0.5) * 2) + (m.cls === 'best' ? 0.3 : 0) + (onlyMove(m) ? 0.4 : 0) + gain; };
+    return c.sort(function (a, b) { return score(b) - score(a); }).slice(0, 5).sort(function (a, b) { return a.ply - b.ply; });
+  }
+  function reel(an, me) {
+    var list = bestMoments(an, me), title = me ? 'Your best moments' : 'Best moments';
+    if (!list.length) return '<div class="rv-reel"><span class="rv-reelh">' + title + '</span><span class="small muted">A quiet game. The fireworks were saving themselves for the rematch.</span></div>';
+    return '<div class="rv-reel"><span class="rv-reelh">' + title + '</span><div class="rv-chips">' + list.map(function (m) {
+      return '<button class="rv-chip ' + m.cls + '" data-ply="' + m.ply + '" title="' + esc(CLS[m.cls].t + ': jump there') + '">' + (me ? '' : dot(moverOf(m.ply))) +
+        '<span class="rv-chipn">' + m.ply + '.</span>' + esc(m.m) + badge(m.cls) + '</button>';
+    }).join('') + '</div></div>';
+  }
+  /* Before the study finishes: say what is already known (result, length, time) so the first screen is useful at once. */
   function quickHead(rec, me) {
-    var w = rec.result && rec.result.winner, N = rec.moves.length, s;
-    var how = w ? ({ connection: 'by connection', resign: 'by resignation', timeout: 'on time' }[rec.result.reason] || '') : '';
-    if (w && me) s = (NAME[me] === w ? 'You won' : 'You lost') + (how ? ' ' + how : '') + ' in ' + N + ' moves.';
-    else if (w) s = esc(pname(rec, w === 'red' ? 1 : 2)) + ' won' + (how ? ' ' + how : '') + ' in ' + N + ' moves.';
-    else s = 'Unfinished game, ' + N + ' moves.';
+    var w = rec.result && rec.result.winner, N = rec.moves.length, s, why = w && rec.result.reason;
+    if (w && me) s = esc(resultFor(rec).long) + ' ' + N + ' moves.';
+    else if (w) s = esc(pname(rec, w === 'red' ? 1 : 2)) + ' connected' + (why === 'resign' ? ' (by resignation)' : why === 'timeout' ? ' (on time)' : '') + ' in ' + N + ' moves.';
+    else s = 'Unfinished after ' + N + ' moves. The board is still waiting.';
     var dur = rec.started && rec.ended && rec.ended > rec.started ? Math.round((rec.ended - rec.started) / 1000) : 0;
     var think = { red: 0, blue: 0 }; rec.moves.forEach(function (x) { if (x.ms) think[x.by] += x.ms; });
     var bits = [];
-    if (dur) bits.push(Math.floor(dur / 60) + ' min ' + (dur % 60) + ' s played');
+    if (dur) bits.push(Math.floor(dur / 60) + ' min ' + (dur % 60) + ' s at the board');
     if (me && think[NAME[me]]) bits.push('you thought ' + Math.round(think[NAME[me]] / 1000) + ' s in total');
-    var sub = S.job ? 'The engine is checking every move now (' + Math.round(S.prog * 100) + '%). Step through the game meanwhile; the graph fills in as it goes.' : 'This game has not been analysed yet.';
+    var sub = S.job ? 'Studying every move now (' + Math.round(S.prog * 100) + '%). Step through meanwhile; the graph fills in as we go.' : 'Not studied yet. One click and we\u2019ll go through it together.';
     return '<p class="rv-lead">' + s + ' <span class="rv-sub">' + (bits.length ? esc(bits.join(', ')) + '. ' : '') + sub + '</span></p>';
   }
   function culprit(an, side, t) {
@@ -539,26 +648,37 @@
     });
     return best && best.loss >= 0.04 ? best : last;
   }
+  function pick(list, seed) { return list[parseInt(hash(String(seed)), 36) % list.length]; }
   function verdict(rec, an, me) {
-    var w = rec.result && rec.result.winner, loser = w ? (w === 'red' ? 'blue' : 'red') : (an.evals[an.evals.length - 1] >= 0.5 ? 'blue' : 'red');
+    var w = rec.result && rec.result.winner, why = rec.result && rec.result.reason, loser = w ? (w === 'red' ? 'blue' : 'red') : (an.evals[an.evals.length - 1] >= 0.5 ? 'blue' : 'red');
     var focus = me ? NAME[me] : loser, t = an.turning && an.turning[focus], who = me ? 'You' : pname(rec, focus === 'red' ? 1 : 2), s, sub = '', jump = null;
+    var opp = me ? esc(pname(rec, 3 - me)) : '', won = me && w === NAME[me], lost = me && w && !won;
+    var sharperWhy = function (c) { return c.bestWhy ? esc(capFirst(stripCell(human(c.bestWhy), c.best))) : ''; };
     if (t != null) {
       var c = culprit(an, focus, t); jump = c;
       if (!c) {
-        s = who + (me ? ' were' : ' was') + ' behind from the opening.';
-        sub = rec.swap ? 'Red\'s first move was strong enough that swapping it would have been the better choice.' : 'Without the swap rule the first player has a big edge; try a game with swap on.';
+        s = me ? (lost ? opp + ' had the first-move edge from the start. Rude, frankly.' : 'You were swimming upstream from the opening.') : esc(who) + ' was uphill from the opening.';
+        sub = rec.swap ? 'That first red stone was strong enough to swap. Next time, take it off them.' : 'Without the swap rule the first player gets a head start. Try a game with swap on; it is fairer to you.';
       } else {
-        s = who + ' started losing at move ' + c.ply + ' (' + cn(c.m) + ').';
-        if (c.best && c.best !== c.m && c.loss >= 0.02) sub = 'Better was ' + cn(c.best) + (c.bestWhy ? ': ' + esc(lcFirst(stripCell(c.bestWhy, c.best))) : '.');
-        else sub = 'No single slip here: the opponent played well around this point.';
+        var better = c.best && c.best !== c.m && c.loss >= 0.02;
+        if (me) s = (lost ? opp + ' found a sneaky way through at move ' + c.ply + ' (' + cn(c.m) + ').' : 'Things got slippery at move ' + c.ply + ' (' + cn(c.m) + ').') + (better ? ' ' + cn(c.best) + ' would have shut the door.' : '');
+        else s = esc(who) + '\u2019s game turned at move ' + c.ply + ' (' + cn(c.m) + ').' + (better ? ' ' + cn(c.best) + ' would have held.' : '');
+        if (better) sub = sharperWhy(c);
+        else sub = me ? 'No single slip of yours. ' + opp + ' just played above their station for a few moves.' : 'No single slip: the other side simply played well here.';
       }
     } else {
-      var b = biggest(an, focus);
-      if (b && b.loss < 0.05) b = null; jump = b;
-      if (me && w === NAME[me]) { s = 'You won and never fell behind for good.'; sub = b ? 'Your biggest slip was move ' + b.ply + ' (' + cn(b.m) + '); ' + cn(b.best) + ' was stronger.' : 'A clean game.'; }
-      else { s = 'No single move decided this game.'; sub = b ? 'The largest slip was move ' + b.ply + ' (' + cn(b.m) + ' by ' + esc(CAP[b.by === 'red' ? 1 : 2]) + ').' : ''; }
+      var b = biggest(an, focus); if (b && b.loss < 0.05) b = null; jump = b;
+      var low = 1; if (me) an.evals.forEach(function (e, i) { if (i > 0 && i < an.evals.length - 1) low = Math.min(low, me === 1 ? e : 1 - e); });
+      if (won && low < 0.3) { s = 'What a comeback. You were down to ' + pct(low) + ' and still connected.'; sub = opp + ' will be replaying this one tonight.'; }
+      else if (won) {
+        s = pick(['Connected. They never stood a chance.', 'Clean win. ' + opp + ' is still looking for the gap.', 'You were in charge from start to finish.'], rec.id);
+        sub = b ? 'The one wobble: move ' + b.ply + ' (' + cn(b.m) + '). ' + cn(b.best) + ' was a touch sharper. Nobody is perfect, apparently.' : 'Not a single real slip. Frame this one.';
+      } else if (lost) {
+        s = why === 'timeout' ? 'The clock beat you, not ' + opp + '.' : why === 'resign' ? 'You resigned. A strategic retreat.' : 'Close one. ' + opp + ' edged it.';
+        sub = b ? 'The move to look at: ' + b.ply + ' (' + cn(b.m) + '); ' + cn(b.best) + ' was sharper.' : 'No big slips. Rematch and it goes your way.';
+      } else { s = 'No single move decided this game.'; sub = b ? 'The biggest slip was move ' + b.ply + ' (' + cn(b.m) + ' by ' + esc(CAP[b.by === 'red' ? 1 : 2]) + ').' : ''; }
     }
-    var links = jump ? '<button class="btn ghost small" data-ply="' + jump.ply + '">Show on board</button>' + (t != null ? practiseBtns(jump.ply - 1, 'Practise this moment', 'ghost small') : '') : '';
+    var links = jump ? '<button class="btn ghost small" data-ply="' + jump.ply + '">Show me</button>' + (t != null ? practiseBtns(jump.ply - 1, 'Replay this moment', 'ghost small') : '') : '';
     return '<p class="rv-lead">' + s + (sub ? ' <span class="rv-sub">' + sub + '</span>' : '') + '</p>' + (links ? '<div class="row tight rv-vrow">' + links + '</div>' : '');
   }
 
@@ -572,7 +692,7 @@
     if (S.only) {
       var list = [];
       for (var p = 1; p <= N; p++) { var a = an && an.moves[p - 1]; if (a && BAD[a.cls] && (!me || moverOf(p) === me)) list.push(p); }
-      out = list.length ? '<div class="rv-mvflat">' + list.map(item).join('') + '</div>' : '<p class="small muted">' + (an ? 'No inaccuracies, mistakes or blunders. Nice.' : 'Analyse the game first.') + '</p>';
+      out = list.length ? '<div class="rv-mvflat">' + list.map(item).join('') + '</div>' : '<p class="small muted">' + (an ? 'Not a single slip. Show-off.' : 'Give the study a moment first.') + '</p>';
     } else {
       out = '<div class="rv-mvgrid">';
       for (var q = 1; q <= N; q += 2) out += '<span class="rv-mvno">' + ((q + 1) / 2) + '</span>' + item(q) + (q + 1 <= N ? item(q + 1) : '<span></span>');
@@ -594,12 +714,12 @@
     var an = S.an;
     if (!an) { h.innerHTML = ''; return; }
     var km = keyMoments(an);
-    if (!km.length) { h.innerHTML = '<h3>Key moments</h3><p class="small muted">No big swings in this game.</p>'; return; }
+    if (!km.length) { h.innerHTML = '<h3>Key moments</h3><p class="small muted">No big swings. A calm, civilised game.</p>'; return; }
     h.innerHTML = '<h3>Key moments</h3><ol class="rv-moments">' + km.map(function (m) {
       return '<li class="rv-moment" data-ply="' + m.ply + '" tabindex="0" role="button">' +
         '<span class="rv-mply">' + m.ply + '.</span><span class="rv-mtext"><span>' + dot(moverOf(m.ply)) + ' ' + cn(m.m) + badge(m.cls) + ' <span class="muted">' + esc(sideLabel(m.by)) + ', −' + Math.round(m.loss * 100) + '%</span></span>' +
-        (m.best && m.best !== m.m ? '<span class="small muted">Better: ' + cn(m.best) + (m.bestWhy ? ', ' + esc(lcFirst(stripCell(m.bestWhy, m.best))) : '') + '</span>' : '') + '</span>' +
-        practiseBtns(m.ply - 1, 'Practise', 'ghost small') + '</li>';
+        (m.best && m.best !== m.m ? '<span class="small muted">Sharper: ' + cn(m.best) + (m.bestWhy ? ', ' + esc(lcFirst(stripCell(human(m.bestWhy), m.best))) : '') + '</span>' : '') + '</span>' +
+        practiseBtns(m.ply - 1, 'Replay', 'ghost small') + '</li>';
     }).join('') + '</ol>';
     h.querySelectorAll('.rv-moment').forEach(function (b) {
       var j = function () { stopAuto(); go(+b.getAttribute('data-ply')); var bc = $('.rv-boardcard'); if (bc && window.innerWidth < 860) bc.scrollIntoView({ behavior: 'smooth', block: 'start' }); };
@@ -609,14 +729,15 @@
   }
   function stripCell(s, cell) { s = String(s); return s.indexOf(cell + ' ') === 0 ? 'it ' + s.slice(cell.length + 1) : s; }
   function lcFirst(s) { return s.charAt(0).toLowerCase() + s.slice(1); }
+  function capFirst(s) { s = String(s); return s.charAt(0).toUpperCase() + s.slice(1); }
 
   function doShare() {
     var link = location.href.split('#')[0] + '#review=' + encodeShare(S.game), box = $('#rv-sharebox');
     var show = function (msg) { box.innerHTML = '<div class="rv-share"><span class="small">' + msg + '</span><input readonly class="rv-link" value="' + esc(link) + '"></div>'; var i = $('.rv-link', box); i.onclick = function () { i.select(); }; i.select(); };
     var toast = function (m) { if (window.HexDojo && HexDojo.toast) HexDojo.toast(m); };
-    if (navigator.share && window.matchMedia && window.matchMedia('(pointer: coarse)').matches) { navigator.share({ title: 'Hex game review', url: link }).catch(function () { /* cancelled */ }); return; }
-    if (navigator.clipboard && navigator.clipboard.writeText) navigator.clipboard.writeText(link).then(function () { toast('Review link copied'); show('Link copied. Anyone who opens it sees this game in Review.'); }, function () { show('Copy this link:'); });
-    else show('Copy this link:');
+    if (navigator.share && window.matchMedia && window.matchMedia('(pointer: coarse)').matches) { navigator.share({ title: 'My Hex game', url: link }).catch(function () { /* cancelled */ }); return; }
+    if (navigator.clipboard && navigator.clipboard.writeText) navigator.clipboard.writeText(link).then(function () { toast('Link copied. Go on, show it off.'); show('Link copied. Whoever opens it lands right on this game.'); }, function () { show('Here is your link:'); });
+    else show('Here is your link:');
   }
 
   /* ---------- share link boot ---------- */
@@ -649,7 +770,7 @@
   window.DojoViews = window.DojoViews || {};
   window.DojoViews.review = {
     init: enter, refresh: enter,
-    leave: function () { stopAuto(); cancelJob(); }
+    leave: function () { stopAuto(); cancelJob(); clearTimeout(cel.t); cel.t = null; }
   };
   /* small test hook */
   window.HexReview = { encodeShare: encodeShare, decodeShare: decodeShare, parsePaste: parsePaste, fallbackAnalyze: fallbackAnalyze, finalize: finalize };

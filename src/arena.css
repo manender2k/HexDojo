@@ -444,3 +444,23 @@ svg.board.ar-celed.ar-dim-red .stone.red:not(.inpath), svg.board.ar-celed.ar-dim
 @media (max-width: 860px) { .ar-players .ar-bubble { top: calc(100% + 6px); left: 8px; max-width: calc(100% - 16px); font-size: .86rem; padding: 5px 10px; } }
 @media (max-width: 959.98px) { .ar-drawer { bottom: calc(var(--bar-h, 0px) + env(safe-area-inset-bottom)); } .ar-drawer-f { padding-bottom: 12px; } }
 @media (max-width: 860px) { .ar-drawer { max-height: calc(100vh - var(--bar-h, 0px) - 70px); } }
+
+/* ---------- live commentary: a calm ticker under the players, fixed height so nothing moves when a line arrives ---------- */
+.ar-comm { --ar-cl-lh: 1.4em; flex: none; border: 1px solid var(--line); border-radius: var(--ar-r); background: var(--panel-2, var(--panel)); padding: 8px 12px;
+  height: calc(var(--ar-cl-lh) * 4 + 22px); overflow: hidden; font-size: .88rem; line-height: 1.4; }
+.ar-comm-l { list-style: none; margin: 0; padding: 0; height: 100%; display: flex; flex-direction: column; justify-content: flex-end; gap: 3px; }
+.ar-cl { color: var(--ink); min-width: 0; overflow: hidden; display: -webkit-box; -webkit-box-orient: vertical; -webkit-line-clamp: 1; line-clamp: 1; transition: opacity .4s; flex: none; }
+.ar-cl.ar-age0 { -webkit-line-clamp: 2; line-clamp: 2; }
+.ar-cl.ar-age1 { opacity: .62; } .ar-cl.ar-age2 { opacity: .36; }
+.ar-cl-colour { font-family: var(--serif, Georgia, serif); font-style: italic; }
+.ar-cl-colour b { font-family: var(--font); font-style: normal; font-weight: 600; font-size: .82rem; margin-right: 2px; }
+.ar-cl-av { display: inline-block; vertical-align: -4px; margin-right: 5px; } .ar-cl-av svg { width: 18px; height: 18px; display: block; }
+.ar-cl-pbp::before { content: ""; display: inline-block; width: 6px; height: 6px; margin: 0 7px 1px 1px; border-radius: 50%; background: var(--muted); opacity: .6; vertical-align: middle; }
+.ar-cl-pbp.ar-hot::before { background: var(--gold, #9a7420); opacity: 1; box-shadow: 0 0 0 3px color-mix(in srgb, var(--gold, #9a7420) 22%, transparent); }
+.ar-cl-pbp.ar-hot .ar-cl-t { font-weight: 600; }
+.ar-cl-idle { color: var(--muted); font-style: italic; -webkit-line-clamp: 3; line-clamp: 3; }
+.ar-cl.ar-new { animation: ar-cl-in .35s var(--ease, ease-out) both; }
+@keyframes ar-cl-in { from { opacity: 0; transform: translateY(6px); } }
+.ar-persona-bio { margin: 4px 0 0; font-size: .84rem; color: var(--muted); font-style: italic; }
+@media (max-width: 860px) { .ar-comm { order: 2; padding: 6px 10px; font-size: .84rem; } }
+@media (prefers-reduced-motion: reduce) { .ar-cl.ar-new { animation: none; } }

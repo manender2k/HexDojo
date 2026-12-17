@@ -20,7 +20,7 @@ const lessons = [
     takeaway: `Bridges are your default step. Solid chains cost a move per row; bridges cost a move per two rows.`,
     puzzle: {
       size: 5, red: ['c2'], blue: [], toMove: 'red', verify: 'rule', source: 'HexWiki: Bridge',
-      prompt: `${R} has ${c('c2')}. Click the cell that bridges from c2 and gains the most ground toward the bottom edge.`,
+      prompt: `${R} has ${c('c2')}. Find the cell that bridges from c2 and gains the most ground toward the bottom edge.`,
       answer: ['b4'],
       also: { d3: `${c('d3')} is a true bridge with c2 (shared cells c3 and d2), but it only gains one row. The bridge that gains two rows is ${c('b4')}.`, a3: `${c('a3')} is a true bridge with c2 (shared cells b2 and b3), but it runs sideways. The bridge that gains two rows is ${c('b4')}.` },
       wrong: { c3: `${c('c3')} touches c2: solid, but it gains only one row per move. Look two rows down.`, b3: `${c('b3')} touches c2: solid, but it gains only one row per move. Look two rows down.`, c4: `${c('c4')} is two rows down but shares only one neighbour (c3) with c2, so ${B} cuts with one stone at c3.` },
@@ -135,7 +135,7 @@ const lessons = [
     takeaway: `Of all replies that keep the connection, choose the one that faces the centre. Use this when answering; with a free move, prefer plain efficiency.`,
     puzzle: {
       cols: 5, rows: 5, edges: { bottom: 'red', left: 'blue' }, red: ['c3'], blue: ['d4'], toMove: 'red', verify: 'source', source: 'HexWiki: Minimaxing', lastMove: 'd4', goal: { attacker: 'red', from: ['c3'] },
-      prompt: `A corner of the board: bottom is ${R}'s edge. c3 was connected to it; ${B} intrudes at ${c('d4')}. Three replies keep the link. Click the best one.`,
+      prompt: `A corner of the board: bottom is ${R}'s edge. c3 was connected to it; ${B} intrudes at ${c('d4')}. Three replies keep the link. Find the best one.`,
       answer: ['b3'],
       wrong: { b5: `${c('b5')} keeps the link but it is the weakest reply: it sits on your own edge, and it hands ${B} a free second-row ladder escape at b4.`, b4: `${c('b4')} keeps the link and is better than b5, but one cell is better still: it is just as connected and stands a row higher.` },
       wrongDefault: `Look for a reply on the far side of c3 from the intrusion that still reaches the edge.`,
@@ -195,7 +195,7 @@ const drills = [
   {
     id: 'D-uturn', tier: T1, title: 'The U-turn: overlapping bridges', cols: 5, rows: 5, edges: {}, red: ['c2', 'd3', 'b4'], blue: ['b3'], toMove: 'blue', verify: 'rule', source: 'HexWiki: Template',
     links: [['c2', 'd3', 'red'], ['d3', 'b4', 'red']],
-    prompt: `${R} believes c2, d3 and b4 are linked by two bridges. Click the one cell that both bridges need.`, answer: ['c3'],
+    prompt: `${R} believes c2, d3 and b4 are linked by two bridges. Find the one cell that both bridges need.`, answer: ['c3'],
     wrong: { d2: `d2 belongs only to the c2 to d3 bridge; ${R} answers c3 and both links hold.`, c4: `c4 belongs only to the d3 to b4 bridge; ${R} answers c3 and both links hold.` },
     wrongDefault: `That cell is in neither bridge.`,
     explain: `c2 to d3 needs c3 or d2; d3 to b4 needs c3 or c4. ${B} at ${c('c3')} attacks both, and ${R} can repair only one. A set of links is safe only if no single cell lies in all of them.`,
@@ -210,7 +210,7 @@ const drills = [
   {
     id: 'D-bolster', tier: T1, title: 'Intrude on the right side', size: 5, red: ['c2', 'b4'], blue: ['a3'], toMove: 'blue', verify: 'source', source: 'HexWiki: Dead cell, Intrusion',
     links: [['c2', 'b4', 'red']],
-    prompt: `${B} wants to intrude into the bridge c2 to b4. One of the two cells gets the stone killed. Click the correct intrusion.`, answer: ['c3'],
+    prompt: `${B} wants to intrude into the bridge c2 to b4. One of the two cells gets the stone killed. Find the right intrusion.`, answer: ['c3'],
     wrong: { b3: `${R} answers c3 and your b3 stone is dead: it can never be part of a useful ${B} path. Intrude on the other side.` },
     wrongDefault: `That is not one of the bridge's two cells (b3 and c3).`,
     explain: `${c('c3')} forces ${R} to b3 and leaves your stone facing the open board. The source calls b3 "vulnerable": ${R}'s reply at c3 kills it.`,
@@ -320,7 +320,7 @@ const drills = [
   // ---- tier 5
   {
     id: 'D-open-4', tier: T5, title: 'Winning first moves on 4x4', size: 4, red: [], blue: [], toMove: 'red', verify: 'solve', source: 'solved board (4 of 16 openings win)',
-    prompt: `No swap rule. Only four of the sixteen first moves win on a 4x4 board. Click one of them.`, answer: ['c2', 'b3'],
+    prompt: `No swap rule. Only four of the sixteen first moves win on a 4x4 board. Find one of them.`, answer: ['c2', 'b3'],
     explain: `The winning openings are d1, c2, b3 and a4: exactly the <b>short diagonal</b>, the line between the two obtuse corners. On every solved board size (up to 9x9) the short diagonal holds a winning first move.`,
     after: { shade: { d1: 'green', c2: 'green', b3: 'green', a4: 'green' } }, failText: `${B} wins with correct play`
   },
@@ -357,7 +357,7 @@ const drills = [
       { label: 'Decline and play on', correct: true, why: `Right. a1 and b1 are provably losing first moves, so you leave ${R} with it and take the centre yourself.` }
     ], explain: ''
   },
-  // ---- tier 6: positions from bot games on 5x5 in which exactly one move wins (exhaustive search)
+  // ---- tier 6: positions from practice games on 5x5 in which exactly one move wins (exhaustive search)
   {
     id: 'X-step-bridge', tier: T6, title: 'Step and bridge in one', size: 5, red: ['d1', 'd2', 'b5'], blue: ['e1', 'c2', 'd3'], toMove: 'red', verify: 'solve', unique: true, source: 'generated position, solved', lastMove: 'd3',
     prompt: `${B} has blocked under d2. Exactly one move wins for ${R}.`, answer: ['c3'],

@@ -15,7 +15,7 @@ const SRC = path.join(ROOT, 'src');
 const DIST = path.join(ROOT, 'dist');
 const PUB = path.join(ROOT, 'public');
 
-const MODULES = ['core.js', 'board.js', 'engine.js', 'net.js', 'sfx.js', 'persona.js', 'fx.js', 'app.js', 'arena.js', 'review.js'];
+const MODULES = ['core.js', 'board.js', 'engine.js', 'net.js', 'sfx.js', 'persona.js', 'commentary.js', 'fx.js', 'app.js', 'arena.js', 'review.js'];
 const WORKER_MODULES = ['core.js', 'engine.js'];
 const STYLES = ['style.css', 'fx.css', 'arena.css', 'review.css'];
 // [id, label]; a tab is shown only if its module exists (or it is one of app.js's own tabs)
@@ -82,7 +82,7 @@ function main() {
 <meta name="apple-mobile-web-app-capable" content="yes">
 <meta name="apple-mobile-web-app-status-bar-style" content="black-translucent">
 <meta name="apple-mobile-web-app-title" content="Hex Dojo">
-<meta name="description" content="Hex Dojo: learn, practise and master the board game Hex. Coached games against a bot, timed matches, online multiplayer and chess.com-style game review.">
+<meta name="description" content="Hex Dojo: a friendly dojo for the board game Hex. Coached games against characters with personality, timed matches, play with friends online, and a move-by-move study of every game you play.">
 <link rel="manifest" href="manifest.webmanifest">
 <link rel="icon" href="icon.svg" type="image/svg+xml">
 <link rel="apple-touch-icon" href="apple-touch-icon.png">
@@ -96,7 +96,7 @@ ${css}
 <aside class="side" id="side" aria-label="Main navigation">
   <a class="brand" href="#arena" title="Hex Dojo">${LOGO}<span class="brand-name lbl">Hex Dojo</span></a>
   <nav class="tabs" role="tablist" aria-label="Sections">${tabs.map(t => `<button role="tab" data-tab="${t[0]}" aria-selected="false" title="${t[1]}">${ico(t[0])}<span class="lbl">${t[1]}</span></button>`).join('')}</nav>
-  <button class="fab" id="fab" type="button" title="Seven questions and cheat sheet">${ico('coach')}<span class="lbl">Coach card</span></button>
+  <button class="fab" id="fab" type="button" title="Seven questions and a cheat sheet, for any moment">${ico('coach')}<span class="lbl">Coach card</span></button>
   <div class="side-foot" id="sidefoot"></div>
 </aside>
 <header class="top"><div class="top-in">
@@ -108,7 +108,7 @@ ${css}
 <main id="main" tabindex="-1">
 <div id="welcome"></div>
 ${tabs.map(t => `<section class="tab" id="tab-${t[0]}" role="tabpanel"></section>`).join('\n')}
-<noscript><div class="card">Hex Dojo needs JavaScript.</div></noscript>
+<noscript><div class="card">Hex Dojo needs JavaScript switched on to set up the board. Turn it on and come right back.</div></noscript>
 </main>
 <dialog class="coach" id="coachdlg"><div class="coach-head"><b>Coach card</b><button class="btn ghost" id="coachclose">Close</button></div><div class="coach-in" id="coachbody"></div></dialog>
 <script type="text/plain" id="hex-worker-src">

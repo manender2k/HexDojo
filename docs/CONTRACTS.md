@@ -118,3 +118,25 @@ HexFx.ambient(boardHostEl, { on: bool })    // gentle idle life while waiting fo
 HexFx.cancel(boardHostEl)                    // stop everything on that board (new game, leaving)
 ```
 All effects draw on an overlay positioned over the board SVG (use `HexBoard.geom` for cell centres), never block clicks, and respect prefers-reduced-motion.
+
+## persona.js additions (character sheets)
+`HexPersona.get(l)` also returns `bio` (backstory one-liner), `voice` (speech style), `humour`, `catchphrases: [..]`.
+`HexPersona.remark(level, kind, ctx) -> string | null`: the character's colour aside for the commentary feed. No random gate
+(the commentator decides when), never the same line twice in a row per character and kind. `HexPersona.remarkKinds()` lists:
+`opening swap bridge cut edge ladder yours ahead behind gift brilliant tense nearWin danger lowtime lull` (see the comment in persona.js
+for each perspective). ctx: `{ name, move }`.
+
+## commentary.js -> `window.HexCommentary` (live commentary; loaded after persona.js, before arena.js; research in docs/COMMENTARY.md)
+```js
+const c = HexCommentary.create({ size, mode, human /* 1|2, 0 = pass & play */, level /* persona level, 0 = neutral caller only */,
+  names: { 1: 'You', 2: 'Pebble' }, playerName, startPly, hide /* bool or () => bool: real game, never use win chances or threats */,
+  persona /* HexPersona-like { remark } or null */, core /* HexCore, defaults to window.HexCore */, random });
+c.move({ ply, move /* cell | 'swap' */, by /* 1|2 */, board /* after the move */ })  -> lines
+c.eval(ply, evalRed)                    -> lines   // win chance for Red after `ply` moves, whenever the Arena learns it
+c.grade(ply, cls, { move, brilliant, by }) -> lines // the coach's grade (coaching on only)
+c.event('lowtime', { col, ply }) | c.event('end', { winner, reason, ply }) -> lines
+c.undo(ply); c.heat() -> 0..1; c.excitement() -> total variation so far; c.log()
+// line: { voice: 'pbp' | 'colour', text, kind, heat, ply, who? /* colour: the character's name */ }
+```
+Never throws, never searches. Arena shows the last three lines in `#ar-comm` (toggle "Commentary", stored as `prefs.comm` in
+`hexdojo.arena.v1`, default on); a colour line is dropped when the character already spoke in the bubble on that move.

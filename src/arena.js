@@ -1,4 +1,4 @@
-/* Hex Dojo Arena: play vs bot (Coach / Match), pass & play, online. Live insights, clocks, advantage tracking.
+/* Hex Dojo Arena: play a character (Coach / Match), pass & play, online. Live insights, clocks, advantage tracking.
    Depends on HexCore, HexBoard; uses HexEngine (engine.js) and HexNet (net.js) when present. See docs/CONTRACTS.md. */
 (function () {
   'use strict';
@@ -6,20 +6,20 @@
   var NAME = [null, 'red', 'blue'], CAP = [null, 'Red', 'Blue'];
   var KEY = 'hexdojo.arena.v1', GAMES = 'hexdojo.games.v1';
   var LEVELS = [null,
-    { name: 'Pebble', desc: 'Beginner', rating: 800 },
-    { name: 'Apprentice', desc: 'Casual', rating: 1100 },
-    { name: 'Ronin', desc: 'Club', rating: 1400 },
-    { name: 'Sensei', desc: 'Strong', rating: 1700 },
-    { name: 'Grandmaster', desc: 'Maximum', rating: 2000 }];
+    { name: 'Pebble', desc: 'just starting out', rating: 800 },
+    { name: 'Apprentice', desc: 'keen and improving', rating: 1100 },
+    { name: 'Ronin', desc: 'seasoned wanderer', rating: 1400 },
+    { name: 'Sensei', desc: 'formidable', rating: 1700 },
+    { name: 'Grandmaster', desc: 'the final boss', rating: 2000 }];
   var TCS = [{ v: 'none', label: 'None' }, { v: '1+0', label: '1+0' }, { v: '3+2', label: '3+2' }, { v: '5+3', label: '5+3' }, { v: '10+5', label: '10+5' }, { v: 'custom', label: 'Custom' }];
   var MODES = {
-    coach: { title: 'Coach', text: 'Practise against the bot with a coach beside you.' },
-    match: { title: 'Match', text: 'A rated game on the clock. No help until it is over.' },
-    local: { title: 'Pass &amp; play', text: 'Two players taking turns on one screen.' },
-    online: { title: 'Online', text: 'Send a friend a code and play over the internet.' }
+    coach: { title: 'Coach', text: 'Practise against a character, with a coach at your elbow.' },
+    match: { title: 'Match', text: 'Rated, on the clock, no help. Just you and your talent.' },
+    local: { title: 'Pass &amp; play', text: 'Two players, one screen. Bragging rights only.' },
+    online: { title: 'Online', text: 'Send a friend a code. Then beat them.' }
   };
   var COACH = [{ v: 'off', label: 'Off' }, { v: 'light', label: 'Light' }, { v: 'full', label: 'Full' }];
-  var COACH_NOTE = { off: 'Real game: no hints and no take-backs.', light: 'A grade for each move and the best reply.', full: 'Everything, including the opponent\'s ideas and markers on the board.' };
+  var COACH_NOTE = { off: 'A real game: no hints, no take-backs.', light: 'A grade for each move and the best reply.', full: 'Everything, including what your opponent is plotting.' };
   /* grade name and the classic annotation mark (only shown in the move list for the moves worth a second look) */
   var GRADE = { best: ['Best', ''], excellent: ['Excellent', ''], good: ['Good', ''], inaccuracy: ['Inaccuracy', '?!'], mistake: ['Mistake', '?'], blunder: ['Blunder', '??'], forced: ['Forced', ''], swap: ['Swap', ''] };
   var ICON = {
@@ -29,6 +29,25 @@
   };
   var esc = function (s) { return String(s === undefined || s === null ? '' : s).replace(/&/g, '&amp;').replace(/</g, '&lt;').replace(/>/g, '&gt;').replace(/"/g, '&quot;'); };
   var noop = function () {};
+  /* a line from a small pool, never the same one twice in a row for that pool */
+  var lastPick = {};
+  function pick(key, pool) {
+    if (!pool || !pool.length) return '';
+    var i = Math.floor(Math.random() * pool.length);
+    if (pool.length > 1 && i === lastPick[key]) i = (i + 1 + Math.floor(Math.random() * (pool.length - 1))) % pool.length;
+    lastPick[key] = i; return pool[i];
+  }
+  /* a greeting for the setup screen: the line is chosen once per visit so it does not flicker on re-renders; the name stays current */
+  var greetSeed = Math.random();
+  function greeting() {
+    var h = new Date().getHours(), nm = P && P.cfg && P.cfg.name && P.cfg.name !== 'Player' ? P.cfg.name : 'champion';
+    var pools = !P.played ? ['Welcome, ' + nm + '. Pick an opponent. Any opponent.', 'Fresh talent in the Arena. Everyone, look busy.', 'Welcome, ' + nm + '. The characters have heard about you.']
+      : h < 5 ? ['Up late, ' + nm + '? The board never sleeps either.', 'Midnight Hex. Bold, ' + nm + '.', 'Night owl hours, ' + nm + '. The best moves come now.']
+      : h < 12 ? ['Morning, ' + nm + '. Fresh mind, sharp moves.', 'Good morning, ' + nm + '. Someone is about to have a bad day.', 'Coffee and Hex, ' + nm + '? Excellent choice.']
+      : h < 18 ? ['Good afternoon, ' + nm + '. The board missed you.', 'Afternoon, ' + nm + '. Ready to ruin someone\'s day?', 'Back already, ' + nm + '? The others were hoping for a break.']
+      : ['Good evening, ' + nm + '. Perfect time for a win.', 'Evening, ' + nm + '. The characters have been nervous all day.', 'Welcome back, ' + nm + '. Let\'s end the day on a high.'];
+    return pools[Math.floor(greetSeed * pools.length) % pools.length];
+  }
   var now = function () { return performance.now(); };
   var pct = function (x) { return Math.round(Math.max(0, Math.min(1, x)) * 100) + '%'; };
   function dot(col) { return '<span class="ar-dot ' + NAME[col] + '"></span>'; }
@@ -67,7 +86,7 @@
     if (!p.coach) p.coach = p.real ? 'off' : 'full';
     p.show = Object.assign({ adv: !(p.ins && p.ins.adv === false), heat: !!(p.ins && p.ins.heat) }, p.show || {});
     delete p.ins; delete p.real; delete p.cfg.coachBoth;
-    p.sound = !!p.sound; p.collapsed = !!p.collapsed; p.chat = p.chat !== false;
+    p.sound = !!p.sound; p.collapsed = !!p.collapsed; p.chat = p.chat !== false; p.comm = p.comm !== false;
     p.streak = p.streak || 0; p.bestStreak = p.bestStreak || 0; p.beaten = p.beaten && typeof p.beaten === 'object' ? p.beaten : {};
     p.rating = typeof p.rating === 'number' ? p.rating : 1200; p.rated = p.rated || 0; p.wins = p.wins || 0; p.losses = p.losses || 0;
     p.last = p.last && typeof p.last === 'object' ? p.last : null; p.played = p.played || 0;
@@ -169,7 +188,7 @@
           var ms = [0, 250, 600, 1100, 1800, 2600][o.level || 2];
           return search(job, o.board, n, col, ms).then(function (s) {
             var res = s.result(), pick = res[0];
-            if (o.swapAvailable && pick.winrate < 0.5) return { cell: 'swap', evalRed: col === 1 ? pick.winrate : 1 - pick.winrate, why: 'your opening stone looked too strong, so the bot took it over.' };
+            if (o.swapAvailable && pick.winrate < 0.5) return { cell: 'swap', evalRed: col === 1 ? pick.winrate : 1 - pick.winrate, why: 'your opening stone was too good to leave alone, so they took it over.' };
             if (o.level === 1 && res.length > 3 && Math.random() < 0.35) pick = res[1 + Math.floor(Math.random() * 3)];
             var t = tagsFor(o.board, n, col, pick.idx);
             return { cell: pick.cell, evalRed: col === 1 ? pick.winrate : 1 - pick.winrate, why: why(t).charAt(0).toLowerCase() + why(t).slice(1), tags: t };
@@ -262,7 +281,7 @@
     var players = {};
     [1, 2].forEach(function (c) {
       var p = { name: 'Player', kind: seats[c] };
-      if (seats[c] === 'bot') { p.name = botName(cfg.level) + ' (bot L' + cfg.level + ')'; p.level = cfg.level; }
+      if (seats[c] === 'bot') { p.name = botName(cfg.level); p.level = cfg.level; }
       else if (seats[c] === 'remote') p.name = (N && N.peerName) || 'Opponent';
       else p.name = mode === 'local' ? CAP[c] + ' player' : (mode === 'online' ? cfg.name || 'You' : 'You');
       players[NAME[c]] = p;
@@ -277,6 +296,7 @@
       startMoves: L ? L.startMoves : opts.moves ? opts.moves.slice() : null, amb: null };
     if (L && clock && L.ms) { G.ms[1] = +L.ms[0] || G.ms[1]; G.ms[2] = +L.ms[1] || G.ms[2]; }
     G.snaps[rec.moves.length] = [0, G.ms[1], G.ms[2]];
+    commStart();
     if (!L && !opts.moves && mode !== 'online') {
       P.last = {}; LASTKEYS.forEach(function (k) { P.last[k] = cfg[k]; }); P.played++;
       P.cfg.mode = mode; savePrefs();
@@ -291,7 +311,7 @@
     L = L || loadLive(); if (!L) return;
     var cfg = Object.assign({}, P.cfg, L.cfg);
     newGame(cfg, { human: L.human, moves: L.rec.moves, clock: L.rec.clock || null, resume: L });
-    G.flash = 'Welcome back. Your game is where you left it.'; renderStatus();
+    G.flash = 'Welcome back. Your game kept your seat warm.'; renderStatus();
   }
 
   /* ---------- moves ---------- */
@@ -319,7 +339,7 @@
     var p = pos(); G.fresh = p.last ? idxOf(p.last, n) : -1;
     G.thinkTok++; try { engCoach.cancel(); } catch (e) { /* ignore */ }
     G.think = null; G.thinkPly = -1;
-    if (src === 'human' && G.mode === 'online' && N && N.room) { try { N.room.send({ t: 'move', m: mv, ply: ply, clock: entry.clock, ms: entry.ms }); } catch (e) { G.flash = 'Could not send the move.'; } }
+    if (src === 'human' && G.mode === 'online' && N && N.room) { try { N.room.send({ t: 'move', m: mv, ply: ply, clock: entry.clock, ms: entry.ms }); } catch (e) { G.flash = 'Your move didn\'t reach your opponent. Check the connection.'; } }
     var pi = mv === 'swap' ? -1 : idxOf(mv, n), pc = pi >= 0 ? pi % n : 0;
     if (mv === 'swap') {
       sfx('swap'); if (src === 'human' && hasBot()) say('swapped', { by: 'player' });
@@ -329,6 +349,7 @@
     if (src === 'human') buzz('place');
     var w = C.winner(p.board, n);
     if (w) { end(w, 'connection'); return true; }
+    if (G.comm) commPush(G.comm.move({ ply: ply, move: mv, by: mover, board: p.board }));
     saveLive();
     nextTurn();
     if (pi >= 0) moveFx(p.board, n, pi, mover, src);
@@ -337,13 +358,13 @@
   function grade(mv, mover) {
     var ply = G.rec.moves.length, T = G.thinkPly === ply ? G.think : null;
     if (mv === 'swap') { G.grades[ply + 1] = 'swap'; G.fb = { ply: ply + 1, cls: 'swap', text: 'Swapped. Red\'s opening stone is yours now, mirrored, and Red moves again.' }; return; }
-    if (!T || !T.best || !T.best.length) { G.fb = { ply: ply + 1, cls: null, text: 'Played before the coach had a look, so no grade this time.' }; return; }
+    if (!T || !T.best || !T.best.length) { G.fb = { ply: ply + 1, cls: null, text: 'Too quick for the coach. No grade, but it looked confident.' }; return; }
     var best = T.best[0], hit = null;
     T.best.forEach(function (b) { if (b.cell === mv && !hit) hit = b; });
     var info = { ply: ply + 1, mover: mover, bestWr: best.winrate, best: best, second: T.best[1] ? T.best[1].winrate : null, forced: T.best.length > 1 && best.winrate > 0.35 && T.best[1].winrate < best.winrate - 0.4 };
     if (best.cell === mv) return finishGrade(info, best.winrate, hit);
     if (hit && hit.visits > 30) return finishGrade(info, hit.winrate, hit);
-    G.pend = info; G.fb = { ply: ply + 1, cls: 'pending', text: 'Checking ' + mv + '…' };
+    G.pend = info; G.fb = { ply: ply + 1, cls: 'pending', text: 'Studying ' + mv + '…' };
   }
   function lc(s) { s = String(s || ''); return s.charAt(0).toLowerCase() + s.slice(1); }
   function noDot(s) { return String(s || '').replace(/\.\s*$/, ''); }
@@ -352,13 +373,13 @@
     var isBest = info.best.cell === mv, cls;
     if (isBest) cls = info.forced ? 'forced' : 'best';
     else cls = loss < 0.02 ? 'excellent' : loss < 0.05 ? 'good' : loss < 0.10 ? 'inaccuracy' : loss < 0.20 ? 'mistake' : 'blunder';
-    var text, bw = info.best.why ? ', which ' + lc(noDot(info.best.why)) : '';
+    var text, bw = info.best.why ? ': it ' + lc(noDot(info.best.why)) : '';
     if (info.best.cell === 'swap') bw = '';
-    if (isBest) text = info.forced ? mv + ' was the only move.' : mv + ', the engine\'s first choice.';
-    else if (cls === 'excellent') text = mv + ' is as good as the top choice.';
-    else if (cls === 'good') text = info.best.cell + ' was slightly better.';
-    else if (cls === 'inaccuracy') text = 'Better was ' + info.best.cell + bw + '.';
-    else text = mv + ' costs about ' + pct(loss) + '. Better was ' + info.best.cell + bw + '.';
+    if (isBest) text = info.forced ? pick('forced', [mv + ' was the only move, and you found it.', 'Only one move held, and you played it. ' + mv + '.', mv + '. No other way, and you knew it.']) : pick('best', [mv + '. The sharpest move on the board.', mv + '. Exactly right.', mv + '. Couldn\'t have played it better ourselves.', mv + '. Textbook, and then some.', mv + '. Your opponent felt that one.']);
+    else if (cls === 'excellent') text = pick('excellent', [mv + ' is every bit as good as the top move.', mv + '. Just as strong as the best. Nicely done.', mv + '. A different road, same destination.']);
+    else if (cls === 'good') text = pick('good', [info.best.cell + ' was a touch sharper. Still a good move.', 'Solid. ' + info.best.cell + ' was a hair better.']);
+    else if (cls === 'inaccuracy') text = info.best.cell + ' was tidier' + bw + '.';
+    else text = mv + ' let them breathe, about ' + pct(loss) + ' slipped. ' + info.best.cell + ' would have kept the door shut' + bw + '.';
     G.grades[info.ply] = cls;
     var brilliant = cls === 'best' && info.second !== null && info.bestWr - info.second > 0.12 && info.ply > 2;
     G.fb = { ply: info.ply, cls: cls, text: text, better: isBest ? null : info.best.cell, loss: loss, brilliant: brilliant,
@@ -370,11 +391,13 @@
       if (cls === 'best' && !info.forced) say('playerBest', { move: mv });
       else if (cls === 'mistake' || cls === 'blunder') say(cls === 'mistake' ? 'playerMistake' : 'playerBlunder', { move: mv, better: info.best.cell });
     }
+    if (G.comm && (G.mode === 'local' || info.mover === G.human)) commPush(G.comm.grade(info.ply, cls, { move: mv, brilliant: brilliant, by: info.mover }));
     G.pend = null;
   }
   function setEval(ply, evalRed) {
     if (typeof evalRed !== 'number' || !isFinite(evalRed)) return;
     G.evals[ply] = Math.max(0, Math.min(1, evalRed));
+    if (G.comm && !G.over) commPush(G.comm.eval(ply, G.evals[ply]));
     if (G.pend && G.pend.ply === ply) {
       var wr = G.pend.mover === 1 ? evalRed : 1 - evalRed;
       finishGrade(G.pend, Math.min(wr, G.pend.bestWr), null);
@@ -434,7 +457,7 @@
       }, Math.max(0, delay - (now() - t0)));
     }).catch(function (e) {
       if (!G || tok !== G.botTok || G.over || (e && e.cancelled)) return;
-      G.botThinking = false; G.botNote = 'The bot had a hiccup and played a quick move.'; play(fallbackMove(), 'bot');
+      G.botThinking = false; G.botNote = botName(G.level) + ' rushed that one.'; play(fallbackMove(), 'bot');
     });
   }
   /* the bot's mood, from its own evaluation after each of its moves; HexPersona decides whether to speak */
@@ -459,7 +482,7 @@
     if (!G || !hasBot() || !P.chat || !window.HexPersona || !window.HexPersona.say) return;
     var line; try { line = window.HexPersona.say(G.level, ev, Object.assign({ ply: G.rec.moves.length, size: G.rec.size, playerName: P.cfg.name, name: P.cfg.name }, ctx || {})); } catch (e) { line = null; }
     if (!line) return;
-    G.bubble = { text: String(line), until: Date.now() + 4200 }; renderBubble();
+    G.bubble = { text: String(line), until: Date.now() + 4200 }; G.bubblePly = G.rec.moves.length; renderBubble();
   }
   function renderBubble() {
     var el = root && root.querySelector('#ar-bubble'); if (!el || !G) return;
@@ -467,6 +490,47 @@
     if (!on) { if (el.classList.contains('on')) el.classList.remove('on'); return; }
     if (el.__t !== b.text) { el.__t = b.text; el.textContent = b.text; el.classList.remove('on'); void el.offsetWidth; }
     el.classList.add('on');
+  }
+
+  /* ---------- live commentary (HexCommentary is optional): a play-by-play voice plus the opponent's asides ---------- */
+  function commStart() {
+    G.comm = null; G.commLog = []; G.commSeq = 0;
+    if (!window.HexCommentary || !window.HexCommentary.create) return;
+    var nm = {};
+    [1, 2].forEach(function (c) { var s = G.seats[c]; nm[c] = s === 'bot' ? botName(G.level) : s === 'remote' ? G.rec.players[NAME[c]].name || 'Your opponent' : G.mode === 'local' ? CAP[c] : 'You'; });
+    var hp = window.HexPersona, lv = hasBot() ? G.level : 0; // online and pass & play: the neutral commentator only
+    try {
+      G.comm = window.HexCommentary.create({ size: G.rec.size, mode: G.mode, human: G.mode === 'local' ? 0 : G.human, level: lv, names: nm,
+        playerName: P.cfg.name && P.cfg.name !== 'Player' ? P.cfg.name : 'friend', startPly: G.rec.moves.length,
+        hide: function () { return !insightsOn(); }, // a real game: only what is already on the board, never the best move
+        persona: hp && hp.remark ? { remark: function (l, k, c) { return P.chat ? hp.remark(l, k, c) : null; } } : null });
+    } catch (e) { G.comm = null; }
+  }
+  function commPush(lines) {
+    if (!G || !lines || !lines.length) return;
+    var ply = G.rec.moves.length;
+    lines.forEach(function (l) {
+      if (l.voice === 'colour' && G.bubblePly === ply && G.bubble && Date.now() < G.bubble.until) return; // they already spoke in the bubble
+      G.commLog.push({ id: ++G.commSeq, voice: l.voice, text: l.text, who: l.who, heat: l.heat || 0, ply: typeof l.ply === 'number' ? l.ply : ply, kind: l.kind });
+    });
+    if (G.commLog.length > 12) G.commLog.splice(0, G.commLog.length - 12);
+    renderComm();
+  }
+  function renderComm() {
+    var box = root && root.querySelector('#ar-comm'), ol = box && box.querySelector('#ar-comm-l'); if (!ol || !G) return;
+    var on = !!(P.comm && G.comm);
+    box.style.display = on ? '' : 'none';
+    if (!on) return;
+    var last = G.commLog.slice(-3), sig = last.map(function (l) { return l.id; }).join(',');
+    if (ol.__sig === sig) return;
+    var seen = ol.__ids || {}, ids = {};
+    ol.innerHTML = last.length ? last.map(function (l, k) {
+      ids[l.id] = 1;
+      var age = last.length - 1 - k, cls = 'ar-cl ar-cl-' + l.voice + ' ar-age' + age + (seen[l.id] ? '' : ' ar-new') + (l.heat >= 0.7 && l.voice === 'pbp' ? ' ar-hot' : '');
+      var who = l.voice === 'colour' ? '<span class="ar-cl-av" aria-hidden="true">' + avatar(G.level, 18) + '</span><b>' + esc(l.who) + '</b> ' : '';
+      return '<li class="' + cls + '">' + who + '<span class="ar-cl-t">' + esc(l.text) + '</span></li>';
+    }).join('') : '<li class="ar-cl ar-cl-idle">' + (G.mode === 'local' ? 'The booth is ready. Somebody make a move.' : 'The booth is warming up. Your move will give them something to talk about.') + '</li>';
+    ol.__sig = sig; ol.__ids = ids;
   }
 
   /* ---------- board effects: an overlay SVG in the board's own coordinates, so re-renders never cut an effect short ---------- */
@@ -561,7 +625,7 @@
     var oppName = function (c) { return seatOf(c) === 'bot' ? botName(G.level) : G.rec.players[NAME[c]].name; };
     var E = { head: '', sub: '', kind: 'win' };
     if (G.mode === 'local') {
-      E.head = CAP[wc] + ' wins.';
+      E.head = pick('localwin', [CAP[wc] + ' wins.', CAP[wc] + ' takes it.', CAP[wc] + ' connects. Bragging rights secured.']);
       E.sub = r === 'connection' ? 'Joined ' + (wc === 1 ? 'top and bottom' : 'left and right') + ' in ' + mv + '.' : r === 'resign' ? CAP[3 - wc] + ' resigned after ' + mv + '.' : CAP[3 - wc] + '\'s clock ran out after ' + mv + '.';
       return E;
     }
@@ -570,14 +634,21 @@
       var grades = Object.keys(G.grades).filter(function (k) { return (+k % 2 === 1) === (G.human === 1); }).map(function (k) { return G.grades[k]; });
       var clean = grades.length >= 3 ? grades.every(function (g) { return /^(best|excellent|good|forced|swap)$/.test(g); }) : (ev.length >= 4 && lo >= 0.42);
       E.comeback = lo < 0.28; E.flawless = !E.comeback && clean && n >= 6;
-      if (r === 'connection') { E.head = E.flawless ? 'Flawless.' : E.comeback ? 'What a comeback.' : 'You win.'; E.sub = 'Connected in ' + mv + '.'; }
-      else if (r === 'resign') { E.head = 'You win.'; E.sub = oppName(3 - wc) + ' resigned after ' + mv + '.'; }
-      else { E.head = 'You win on time.'; E.sub = oppName(3 - wc) + '\'s clock ran out after ' + mv + '.'; }
+      var on = oppName(3 - wc);
+      if (r === 'connection') {
+        E.head = E.flawless ? pick('flawless', ['Flawless.', 'Not a single slip.', 'Textbook. Frame this one.', 'Perfection. ' + on + ' never got a look in.'])
+          : E.comeback ? pick('comeback', ['What a comeback.', 'Back from the dead.', on + ' had it. Then you happened.', 'Never in doubt. (It was in doubt.)'])
+          : pick('win', ['Connected. They never stood a chance.', 'Clean win.', 'That\'s how it\'s done.', 'Edge to edge. Beautiful.', 'Another one for the collection.', 'Too good. Simply too good.']);
+        E.sub = 'Connected in ' + mv + '.';
+      }
+      else if (r === 'resign') { E.head = pick('winresign', [on + ' saw the writing on the wall.', 'They folded. Wise of them.', 'Victory by intimidation.', 'You win. They couldn\'t bear to watch.']); E.sub = on + ' resigned after ' + mv + '.'; }
+      else { E.head = pick('wintime', ['You win on time.', 'Their clock gave up before you did.', 'Too fast for them.', 'Out-thought and out-paced.']); E.sub = on + '\'s clock ran out after ' + mv + '.'; }
     } else {
       E.kind = 'lose';
-      if (r === 'connection') { E.head = oppName(wc) + ' wins.'; E.sub = 'Connected in ' + mv + '.'; }
-      else if (r === 'resign') { E.head = 'Resigned.'; E.sub = 'After ' + mv + '.'; }
-      else { E.head = 'Out of time.'; E.sub = 'Your clock ran out after ' + mv + '.'; }
+      var ow = oppName(wc);
+      if (r === 'connection') { E.head = pick('lose', [ow + ' got lucky. Rematch?', 'Even legends need a warm-up.', ow + ' sneaks one. Don\'t let it go to their head.', 'A lesson with your name on it.', 'That one was a warm-up. Clearly.']); E.sub = ow + ' connected in ' + mv + '.'; }
+      else if (r === 'resign') { E.head = pick('loseresign', ['A tactical retreat.', 'Live to fight another board.', 'Strategic exit. Rematch?', 'Saving the good moves for next time.']); E.sub = 'You resigned after ' + mv + '.'; }
+      else { E.head = pick('losetime', ['Out of time.', 'The clock beat you, not ' + ow + '.', 'Out of time. You were winning on style.']); E.sub = 'Your clock ran out after ' + mv + '.'; }
     }
     return E;
   }
@@ -665,9 +736,10 @@
     if (G.mode === 'match' && !G.fromPos && !G.rated) {
       G.rated = true;
       var opp = (LEVELS[G.level] || LEVELS[2]).rating, exp = 1 / (1 + Math.pow(10, (opp - P.rating) / 400)), sc = winner === G.human ? 1 : 0;
-      var d = Math.round(32 * (sc - exp)); P.rating += d; P.rated++; if (sc) P.wins++; else P.losses++; G.ratingDelta = d; savePrefs();
+      var d = Math.round(32 * (sc - exp)); P.rating += d; P.rated++; if (sc) P.wins++; else P.losses++; G.ratingDelta = d; G.rec.ratingDelta = d; savePrefs();
     }
     saveRecord(G.rec);
+    if (G.comm) commPush(G.comm.event('end', { winner: winner, reason: reason, ply: G.rec.moves.length }));
     // story, streak and first wins against each bot
     var E = endStory(winner, reason), p = pos(), rm = reduced();
     E.colour = winner; E.path = reason === 'connection' ? C.winPath(p.board, G.rec.size, winner) : null;
@@ -678,10 +750,10 @@
       if (winner === G.human) {
         P.streak++; P.bestStreak = Math.max(P.bestStreak, P.streak);
         var bk = String(G.level), list = P.beaten[bk] || [];
-        if (list.indexOf(G.rec.size) < 0) { list.push(G.rec.size); P.beaten[bk] = list; E.unlock = 'First win against ' + botName(G.level) + ' on ' + G.rec.size + '\u00d7' + G.rec.size + '.'; }
+        if (list.indexOf(G.rec.size) < 0) { list.push(G.rec.size); P.beaten[bk] = list; E.unlock = 'First win against ' + botName(G.level) + ' on ' + G.rec.size + '\u00d7' + G.rec.size + '. They\'ll remember this.'; }
       } else P.streak = 0;
       savePrefs();
-      if (P.streak >= 2 && winner === G.human) E.streak = P.streak + ' wins in a row.';
+      if (P.streak >= 2 && winner === G.human) E.streak = pick('streak', [P.streak + ' wins in a row. Somebody stop this player.', P.streak + ' straight. The others are taking notes.', P.streak + ' in a row. Is it even fair any more?', P.streak + ' wins on the trot. Heating up.']);
     }
     if (hasBot() && P.chat && window.HexPersona && window.HexPersona.say) {
       var ev = winner === G.human ? 'lose' : reason === 'resign' ? 'resign' : reason === 'timeout' ? 'timeout' : 'win';
@@ -731,25 +803,26 @@
     if (sn) { G.ms[1] = sn[1]; G.ms[2] = sn[2]; }
     Object.keys(G.evals).forEach(function (k) { if (+k > ply) delete G.evals[k]; });
     Object.keys(G.grades).forEach(function (k) { if (+k > ply) delete G.grades[k]; });
+    if (G.comm) { G.comm.undo(ply); G.commLog = G.commLog.filter(function (l) { return l.ply <= ply; }); renderComm(); }
     if (G.over) {
       G.over = false; G.rec.result = null; G.rec.ended = null; G.endFx = null; G.cardShown = false; G.revealed = false; fxCall('cancel');
       var cv = root && root.querySelector('.ar-cv'); if (cv) cv.remove();
       var bx = root && root.querySelector('.ar-boardbox'); if (bx) bx.classList.remove('ar-defeat');
       G.amb = null; G.lastSig = null; G.insBuilt = false; renderGame();
     }
-    G.fb = null; G.pend = null; G.botNote = ''; G.hint = null; G.preview = null; G.fresh = -1; G.turnT0 = now(); G.flash = 'Move taken back.';
+    G.fb = null; G.pend = null; G.botNote = ''; G.hint = null; G.preview = null; G.fresh = -1; G.turnT0 = now(); G.flash = pick('undo', ['Move taken back. We saw nothing.', 'Taken back. Happens to the best.', 'Move taken back.', 'Undone. Fresh eyes.']);
     if (g.moves.length) saveLive(); else clearLive();
     nextTurn();
   }
   function hint() {
     if (!G || G.over || !myTurn() || !insightsOn()) return;
     var ply = G.rec.moves.length, T = G.thinkPly === ply ? G.think : null;
-    if (T && G.thinkDone && T.best && T.best[0]) { showHint(T); renderAll(); } else { G.flash = 'Looking for a hint…'; renderStatus(); startThink(true); }
+    if (T && G.thinkDone && T.best && T.best[0]) { showHint(T); renderAll(); } else { G.flash = 'Coach is looking…'; renderStatus(); startThink(true); }
   }
   function showHint(r) {
-    var b = r && r.best && r.best[0]; if (!b) { G.flash = 'No hint available.'; return; }
+    var b = r && r.best && r.best[0]; if (!b) { G.flash = 'No hint this time. Trust your instincts.'; return; }
     if (b.cell === 'swap') { G.hint = null; G.flash = 'Try swapping. ' + esc(b.why || ''); return; }
-    G.hint = idxOf(b.cell, G.rec.size); G.flash = 'Try <b>' + esc(b.cell) + '</b>, circled on the board.';
+    G.hint = idxOf(b.cell, G.rec.size); G.flash = 'Try <b>' + esc(b.cell) + '</b>, circled on the board. You were probably about to.';
   }
   /* before the player has made a move of their own, "Resign" is an abort: nothing is recorded */
   function canAbort() {
@@ -826,7 +899,7 @@
         var bar = root.querySelector('#ar-cbar-' + c); if (bar) bar.style.transform = 'scaleX(' + Math.max(0, Math.min(1, r / init)).toFixed(4) + ')';
         if (!act || seatOf(c) !== 'human' || r <= 0) return;
         // one soft reminder at 30 s and one at 10 s, then a quiet tick each second
-        [30000, 10000].forEach(function (mark) { if (r < mark && init > mark && !G.lowWarned[c + ':' + mark]) { G.lowWarned[c + ':' + mark] = true; sfx('lowtime'); if (mark === 30000 && hasBot()) say('lowtime'); } });
+        [30000, 10000].forEach(function (mark) { if (r < mark && init > mark && !G.lowWarned[c + ':' + mark]) { G.lowWarned[c + ':' + mark] = true; sfx('lowtime'); if (mark === 30000 && hasBot()) say('lowtime'); if (mark === 30000 && G.comm) commPush(G.comm.event('lowtime', { col: c, ply: G.rec.moves.length })); } });
         if (r < 10000) { var sec = Math.ceil(r / 1000); if (G.tickSec !== sec) { if (G.tickSec !== undefined && sec < G.tickSec) sfx('tick', { intensity: 1 - sec / 10 }); G.tickSec = sec; } }
       });
       var mr = remaining(tm), mc = root.querySelector('#ar-mclock');
@@ -856,7 +929,7 @@
   function netHandlers() {
     return {
       onOpen: function (peer) {
-        N.open = true; N.peerName = (peer && peer.name) || 'Opponent'; N.status = 'Connected to ' + N.peerName;
+        N.open = true; N.peerName = (peer && peer.name) || 'your friend'; N.status = 'Connected to ' + N.peerName;
         if (N.role === 'host') {
           if (G && G.mode === 'online' && !G.over && view === 'game') { // guest came back as a new session: resend start + full record
             try { N.room.send({ t: 'start', settings: N.settings, hostColour: NAME[N.hostColour] }); N.room.send({ t: 'sync', game: G.rec }); } catch (e) { /* ignore */ }
@@ -866,16 +939,16 @@
       },
       onMessage: onNetMsg,
       onClose: function (reason) {
-        N.open = false; N.status = reason === 'full' ? 'That room is full.' : reason === 'lost' ? 'Opponent did not come back.' : 'Opponent left the room.';
+        N.open = false; N.status = reason === 'full' ? 'That room is full.' : reason === 'lost' ? 'Your opponent didn\'t come back.' : 'Your opponent left the room.';
         if (G && view === 'game') { renderAll(); } else renderLobby();
       },
       onError: function (err) {
-        var c = err && err.code, msg = { cdn: 'Could not load the multiplayer library (offline?). Try the same-device option.', broker: 'Could not reach the matchmaking server.', 'not-found': 'No room with that code.', taken: 'Code clash, try hosting again.', timeout: 'Connection timed out.', unsupported: 'This browser cannot do peer-to-peer play.', full: 'That room already has two players.', webrtc: 'Peer-to-peer connection failed.' }[c];
-        if (N) { N.status = (err && err.message) || msg || ('Network error: ' + err); if (c === 'cdn' || c === 'broker') N.status += ' Tip: tick "Same device test" to play in two tabs without the internet.'; N.err = true; }
+        var c = err && err.code, msg = { cdn: 'Online play couldn\'t load. Are you offline? The same-device option works without internet.', broker: 'We couldn\'t reach the meeting point for online games. Try again in a moment.', 'not-found': 'There\'s no room with that code. Check it with your friend.', taken: 'That code is already taken. Create the room again for a new one.', timeout: 'The connection took too long. Try again.', unsupported: 'This browser can\'t connect directly to another player. Try a different browser.', full: 'That room already has two players.', webrtc: 'The direct connection failed. Try again, or try another network.' }[c];
+        if (N) { N.status = (err && err.message) || msg || ('Connection problem: ' + err); if (c === 'cdn' || c === 'broker') N.status += ' Tip: tick "Same-device test" to play in two tabs without the internet.'; N.err = true; }
         if (G && view === 'game') renderAll(); else renderLobby();
       },
-      onPeerLost: function () { if (!N) return; N.open = false; N.status = 'Connection lost, reconnecting...'; if (G) renderAll(); },
-      onReconnect: function () { if (!N) return; N.open = true; N.status = 'Reconnected'; if (G) { G.turnT0 = now(); renderAll(); } },
+      onPeerLost: function () { if (!N) return; N.open = false; N.status = 'Connection lost. Reconnecting…'; if (G) renderAll(); },
+      onReconnect: function () { if (!N) return; N.open = true; N.status = 'Back online'; if (G) { G.turnT0 = now(); renderAll(); } },
       getSync: function () { return G && G.mode === 'online' ? G.rec : null; }
     };
   }
@@ -883,23 +956,23 @@
     if (!netOk()) return;
     var cfg = P.cfg, clock = tcOf(cfg);
     var hc = cfg.colour === 'blue' ? 2 : cfg.colour === 'random' ? (Math.random() < 0.5 ? 1 : 2) : 1;
-    N = { role: 'host', open: false, status: 'Creating room...', chat: [], hostColour: hc, settings: { size: cfg.size, swap: !!cfg.swap, clock: clock, hostColour: NAME[hc] } };
+    N = { role: 'host', open: false, status: 'Setting up your room…', chat: [], hostColour: hc, settings: { size: cfg.size, swap: !!cfg.swap, clock: clock, hostColour: NAME[hc] } };
     renderLobby();
     safe(window.HexNet.host({ name: cfg.name || 'Host', settings: N.settings, transport: cfg.sameDevice ? 'local' : 'peerjs' }, netHandlers())).then(function (room) {
       if (!N) { try { room.close(); } catch (e) { /* ignore */ } return; }
-      N.room = room; N.code = room.code; N.link = room.link; if (!N.open) N.status = 'Waiting for your opponent to join...';
+      N.room = room; N.code = room.code; N.link = room.link; if (!N.open) N.status = 'Waiting for your friend to join…';
       renderLobby();
     }).catch(function (e) { netHandlers().onError(e); });
   }
   function joinOnline(code, transport) {
     if (!netOk()) return;
     var c = window.HexNet.normalizeCode ? window.HexNet.normalizeCode(code) : String(code || '').trim().toUpperCase();
-    if (!c) { lobby = { err: 'Codes are 6 letters or digits, e.g. K7PQ2M.' }; renderSetup(); return; }
-    N = { role: 'guest', open: false, status: 'Joining room ' + c + '...', chat: [], code: c };
+    if (!c) { lobby = { err: 'Room codes are 6 letters or digits, like K7PQ2M.' }; renderSetup(); return; }
+    N = { role: 'guest', open: false, status: 'Joining room ' + c + '…', chat: [], code: c };
     renderLobby();
     safe(window.HexNet.join(c, { name: P.cfg.name || 'Guest', transport: transport || (P.cfg.sameDevice ? 'local' : 'peerjs') }, netHandlers())).then(function (room) {
       if (!N) { try { room.close(); } catch (e) { /* ignore */ } return; }
-      N.room = room; if (!N.open) N.status = 'Connecting to the host...'; renderLobby();
+      N.room = room; if (!N.open) N.status = 'Connecting to your friend…'; renderLobby();
     }).catch(function (e) { netHandlers().onError(e); });
   }
   function hostStart(hc) {
@@ -919,9 +992,9 @@
       case 'start': if (N.role === 'guest' && !(G && G.mode === 'online' && !G.over && G.rec.moves.length)) { var hc = m.hostColour === 'blue' || m.hostColour === 2 ? 2 : 1; N.settings = m.settings; startOnline(m.settings, hc); } break;
       case 'move':
         if (!G || G.mode !== 'online' || G.over) return;
-        if (m.ply !== G.rec.moves.length + 1 || seatOf(toMove()) !== 'remote') { N.status = 'Out of sync: press Resync.'; renderAll(); return; }
+        if (m.ply !== G.rec.moves.length + 1 || seatOf(toMove()) !== 'remote') { N.status = 'The two boards drifted apart. Press Resync to line them up.'; renderAll(); return; }
         var why = C.illegalReason(G.rec, m.m);
-        if (why) { N.status = 'Opponent sent an illegal move (' + why + ') Press Resync.'; renderAll(); return; }
+        if (why) { N.status = 'Your opponent\'s move arrived garbled (' + why + ') Press Resync.'; renderAll(); return; }
         play(m.m, 'remote', typeof m.clock === 'number' ? m.clock : undefined);
         break;
       case 'resign': if (G && !G.over) end(G.human, 'resign'); break;
@@ -939,7 +1012,7 @@
     if (test.moves.length < G.rec.moves.length) return;
     G.rec.moves = test.moves;
     if (G.clockOn) [1, 2].forEach(function (c) { for (var k = test.moves.length - 1; k >= 0; k--) if (k % 2 === c - 1 && typeof test.moves[k].clock === 'number') { G.ms[c] = test.moves[k].clock; break; } });
-    G.turnT0 = now(); N.status = 'Synced'; G.fresh = -1;
+    G.turnT0 = now(); N.status = 'In sync'; G.fresh = -1;
     if (game.result && game.result.winner && !G.over) { end(game.result.winner === 'red' ? 1 : 2, game.result.reason || 'connection'); return; }
     var p = pos(), w = C.winner(p.board, G.rec.size); if (w) { end(w, 'connection'); return; }
     renderAll();
@@ -982,6 +1055,7 @@
     var cfg = P.cfg, tc = m === 'match' && cfg.tc === 'none' ? '3+2' : cfg.tc, clk = tc === 'none' ? 'no clock' : tc === 'custom' ? tcLabel(tcOf(cfg)) : tc;
     var bits = [cfg.size + '&times;' + cfg.size, clk];
     if (m === 'coach' || m === 'match') bits.unshift('vs ' + esc(botName(cfg.level)));
+    if (m === 'coach' || m === 'match') bits.push(esc((LEVELS[cfg.level] || LEVELS[2]).desc));
     return bits.join(' &middot; ');
   }
   function renderSetup() {
@@ -992,37 +1066,42 @@
     var bot = m === 'coach' || m === 'match', live = m === 'online' ? null : loadLive();
     var again = P.played > 0 && sameCfg(P.last, Object.assign({}, cfg, { tc: m === 'match' && cfg.tc === 'none' ? '3+2' : cfg.tc }));
     var html = '<div class="ar-setup">' +
-      '<header class="ar-head"><h1>Arena</h1>' +
-      '<div class="ar-rating" title="Your rating from Match games against the bots"><span>Match rating</span><b>' + P.rating + '</b>' + streakHTML() + '</div></header>';
+      '<header class="ar-head"><div><h1>Arena</h1><p class="ar-muted ar-small" style="margin:4px 0 0">' + esc(greeting()) + '</p></div>' +
+      '<div class="ar-rating" title="Your rating from rated Match games"><span>Match rating</span><b>' + P.rating + '</b>' + streakHTML() + '</div></header>';
     // hero: one button that starts right away
     html += '<section class="ar-hero"><div class="ar-hero-av" aria-hidden="true">' + (bot ? avatar(cfg.level, 64) : modeGlyph(m)) + '</div><div class="ar-hero-main">';
     if (live) {
       var lopp = live.cfg.mode === 'coach' ? 'vs ' + esc(botName(live.cfg.level)) : 'pass &amp; play';
-      html += '<div class="ar-resume"><span>Unfinished game ' + lopp + ' &middot; ' + live.rec.size + '&times;' + live.rec.size + ' &middot; move ' + live.rec.moves.length + '</span>' +
-        '<button type="button" class="ar-btn ar-btn-o ar-btn-sm" id="ar-resume">Continue</button><button type="button" class="ar-link ar-link-sm" id="ar-discard" title="Forget this game">Discard</button></div>';
+      html += '<div class="ar-resume"><span>A game is waiting for you ' + lopp + ' &middot; ' + live.rec.size + '&times;' + live.rec.size + ' &middot; move ' + live.rec.moves.length + '</span>' +
+        '<button type="button" class="ar-btn ar-btn-o ar-btn-sm" id="ar-resume">Continue</button><button type="button" class="ar-link ar-link-sm" id="ar-discard" title="Let this one go">Discard</button></div>';
     }
     if (m === 'online') {
       html += '<button type="button" class="ar-go ar-play" id="ar-host"><span class="ar-play-l">Create a room</span><span class="ar-play-s">' + playSub(m) + ' &middot; send the code to a friend</span></button>' +
         '<form class="ar-joinrow" id="ar-joinf"><label class="ar-sr" for="ar-code">Room code</label><input id="ar-code" maxlength="8" autocomplete="off" placeholder="Have a code? K7PQ2M" value="' + esc((lobby && lobby.code) || '') + '"><button class="ar-btn ar-btn-o">Join</button></form>' +
         (lobby && lobby.err ? '<div class="ar-err">' + esc(lobby.err) + '</div>' : '');
     } else {
-      html += '<button type="button" class="ar-go ar-play" id="ar-start"><span class="ar-play-l">' + (again ? 'Play again' : 'Play') + '</span><span class="ar-play-s">' + playSub(m) + '</span></button>';
+      html += '<button type="button" class="ar-go ar-play" id="ar-start"><span class="ar-play-l">' + (again ? ['Play again', 'Run it back', 'Another one', 'Go again'][P.played % 4] : 'Play') + '</span><span class="ar-play-s">' + playSub(m) + '</span></button>';
     }
     html += '<p class="ar-sum"><span>' + modeLine(m) + '</span> <button type="button" class="ar-link ar-change" id="ar-change" aria-expanded="' + drawer + '">Change</button></p>' +
       '<p class="ar-keyhint">' + (m === 'online' ? '' : '<kbd>Enter</kbd> to start &middot; ') + '<kbd>?</kbd> shortcuts</p></div></section>';
     // the four ways to play, as small tiles
     html += '<div class="ar-modes" role="radiogroup" aria-label="Game type">' + Object.keys(MODES).map(function (k) {
       var M = MODES[k], dis = k === 'online' && !net;
-      return '<button type="button" role="radio" aria-checked="' + (m === k) + '" class="ar-mode' + (m === k ? ' on' : '') + '" data-mode="' + k + '"' + (dis ? ' disabled' : '') + '><b>' + M.title + '</b><span>' + (dis ? 'Loading the multiplayer module…' : M.text) + '</span></button>';
+      return '<button type="button" role="radio" aria-checked="' + (m === k) + '" class="ar-mode' + (m === k ? ' on' : '') + '" data-mode="' + k + '"' + (dis ? ' disabled' : '') + '><b>' + M.title + '</b><span>' + (dis ? 'Getting online play ready…' : M.text) + '</span></button>';
     }).join('') + '</div>';
     var games = loadGames().slice(0, 5);
     if (games.length) {
       html += '<section class="ar-recent"><h3>Recent games</h3>' + games.map(function (g, i) {
         var me = g.players && (g.players.red && g.players.red.kind === 'human' && g.mode !== 'local' ? 'red' : g.players.blue && g.players.blue.kind === 'human' && g.mode !== 'local' ? 'blue' : null);
         var opp = me ? g.players[me === 'red' ? 'blue' : 'red'] : null;
-        var res = g.result ? (me ? (g.result.winner === me ? '<span class="ar-w">Won</span>' : '<span class="ar-l">Lost</span>') : CAP[g.result.winner === 'red' ? 1 : 2] + ' won') : '<span class="ar-muted">Unfinished</span>';
-        var how = g.result ? ({ connection: '', resign: ' by resignation', timeout: ' on time' }[g.result.reason] || '') : '';
-        return '<div class="ar-rg">' + res + '<span>' + how + (opp ? ' vs ' + esc(String(opp.name).replace(/ \(bot L\d\)$/, '')) : (g.mode === 'local' ? ' &middot; pass &amp; play' : '')) + ' <span class="ar-muted">&middot; ' + g.size + '&times;' + g.size + ' &middot; ' + (g.moves ? g.moves.length : 0) + ' moves &middot; ' + ago(g.ended || g.started) + '</span></span>' +
+        /* the result as a sign: rating change in rated games (+18 / −12), otherwise just + or − */
+        var won = g.result && me && g.result.winner === me, rd = typeof g.ratingDelta === 'number' ? g.ratingDelta : null;
+        var sign = !g.result ? '<span class="ar-muted ar-rs" style="display:inline-block;min-width:2.6em">&middot;</span>'
+          : !me ? '<span class="ar-rs" style="display:inline-block;min-width:2.6em">' + dot(g.result.winner === 'red' ? 1 : 2) + '</span>'
+          : '<span style="display:inline-block;min-width:2.6em;font-variant-numeric:tabular-nums" class="ar-rs ' + (won ? 'ar-w' : 'ar-l') + '" title="' + (won ? 'Win' : 'Loss') + (rd !== null ? ', rating ' + (rd >= 0 ? '+' : '&minus;') + Math.abs(rd) : '') + '">' + (won ? '+' : '&minus;') + (rd !== null ? Math.abs(rd) : '') + '</span>';
+        var how = g.result ? ({ connection: '', resign: ' &middot; resigned', timeout: ' &middot; on time' }[g.result.reason] || '') : ' &middot; still open';
+        var who = opp ? esc(String(opp.name).replace(/ \(bot L\d\)$/, '')) : g.mode === 'local' ? (g.result ? CAP[g.result.winner === 'red' ? 1 : 2] + ' won &middot; pass &amp; play' : 'Pass &amp; play') : 'Game';
+        return '<div class="ar-rg">' + sign + '<span>' + who + ' <span class="ar-muted">&middot; ' + g.size + '&times;' + g.size + how + ' &middot; ' + (g.moves ? g.moves.length : 0) + ' moves &middot; ' + ago(g.ended || g.started) + '</span></span>' +
           (window.DojoViews && window.DojoViews.review ? '<button class="ar-link" data-review="' + i + '">Review</button>' : '') + '</div>';
       }).join('') + '</section>';
     }
@@ -1035,6 +1114,7 @@
     sc('#ar-cinc', function () { P.cfg.customInc = +this.value || 0; savePrefs(); renderSetup(); });
     sc('#ar-sound', function () { setSound(this.checked); });
     sc('#ar-chat', function () { P.chat = this.checked; savePrefs(); });
+    sc('#ar-comm', function () { P.comm = this.checked; savePrefs(); });
     sc('#ar-same', function () { P.cfg.sameDevice = this.checked; savePrefs(); });
     sc('#ar-name', function () { P.cfg.name = this.value.trim().slice(0, 30) || 'Player'; savePrefs(); });
     var bt = function (id, fn) { var e = root.querySelector(id); if (e) e.onclick = fn; };
@@ -1072,7 +1152,8 @@
     if (m === 'online') h += optRow('Your name', '<input class="ar-in" id="ar-name" maxlength="30" value="' + esc(cfg.name) + '">') +
       optRow('', '<label class="ar-check"><input type="checkbox" id="ar-same"' + (cfg.sameDevice ? ' checked' : '') + '> Same-device test (two tabs, no internet)</label><p class="ar-note">Online games connect the two browsers directly, so each side can see the other\'s IP address.</p>');
     h += optRow('Sound', '<label class="ar-check"><input type="checkbox" id="ar-sound"' + (soundOn() ? ' checked' : '') + '> Moves, clock and results</label>');
-    if (bot) h += optRow('Chat', '<label class="ar-check"><input type="checkbox" id="ar-chat"' + (P.chat ? ' checked' : '') + '> Let the bot say the odd word</label>');
+    if (bot) h += optRow('Chat', '<label class="ar-check"><input type="checkbox" id="ar-chat"' + (P.chat ? ' checked' : '') + '> Let your opponent chat (they have opinions)</label>');
+    if (window.HexCommentary) h += optRow('Commentary', '<label class="ar-check"><input type="checkbox" id="ar-comm"' + (P.comm ? ' checked' : '') + '> A live commentator calls the big moments</label>');
     h += '</div><div class="ar-drawer-f"><button type="button" class="ar-go" id="ar-dplay">' + (m === 'online' ? 'Done' : 'Play') + '</button><button type="button" class="ar-link" data-close="1">Close</button></div></aside>';
     return h;
   }
@@ -1082,14 +1163,14 @@
     if (P.streak < 2) return '';
     var k = Math.min(P.streak, 5), marks = '';
     for (var i = 0; i < k; i++) marks += '<svg viewBox="0 0 10 10" width="8" height="8" aria-hidden="true"><polygon points="' + hexPts(5, 5, 4.6) + '"/></svg>';
-    return '<small class="ar-streak"><span class="ar-streak-m">' + marks + '</span>' + P.streak + ' wins in a row</small>';
+    return '<small class="ar-streak"><span class="ar-streak-m">' + marks + '</span>' + P.streak + ' wins in a row' + (P.streak >= 5 ? '. Unreal.' : '') + '</small>';
   }
   function personaCard(l) {
     var L = LEVELS[l] || LEVELS[2], p = persona(l), sizes = P.beaten[String(l)] || [];
-    var won = sizes.length ? '<p class="ar-unlock">' + HEXTICK + 'You beat ' + esc(botName(l)) + ' on ' + sizes.slice().sort(function (a, b) { return a - b; }).map(function (z) { return z + '&times;' + z; }).join(', ') + '.</p>' : '';
-    if (!p) return '<p class="ar-note">' + L.desc + ' strength, rated about ' + L.rating + '.</p>' + won;
+    var won = sizes.length ? '<p class="ar-unlock">' + HEXTICK + 'You\'ve already beaten ' + esc(botName(l)) + ' on ' + sizes.slice().sort(function (a, b) { return a - b; }).map(function (z) { return z + '&times;' + z; }).join(', ') + '.</p>' : '';
+    if (!p) return '<p class="ar-note">' + esc(L.name) + ', ' + L.desc + '. Plays at about ' + L.rating + '.</p>' + won;
     return '<div class="ar-persona"><div class="ar-av">' + avatar(l, 48) + '</div><div class="ar-persona-t"><p><b>' + esc(p.name) + '</b>' + (p.title ? ' <span class="ar-muted">' + esc(p.title) + '</span>' : '') + '</p>' +
-      (p.blurb ? '<p class="ar-persona-b">' + esc(p.blurb) + '</p>' : '') + '<p class="ar-note">' + L.desc + ' strength, rated about ' + L.rating + '.</p>' + won + '</div></div>';
+      (p.blurb ? '<p class="ar-persona-b">' + esc(p.blurb) + '</p>' : '') + (p.bio ? '<p class="ar-persona-bio">' + esc(p.bio) + '</p>' : '') + '<p class="ar-note">' + L.desc.charAt(0).toUpperCase() + L.desc.slice(1) + '. Plays at about ' + L.rating + '.</p>' + won + '</div></div>';
   }
   function startFromSetup() {
     var cfg = Object.assign({}, P.cfg);
@@ -1101,7 +1182,7 @@
     view = 'lobby'; playing(false);
     var h = '<div class="ar-setup"><div class="ar-lobby"><h2>' + (N && N.role === 'host' ? 'Your room' : 'Joining') + '</h2>';
     if (N && N.role === 'host' && N.code) {
-      h += '<p class="ar-muted">Send this code to your friend.</p><div class="ar-code">' + esc(N.code) + '</div><div class="ar-linkrow"><input readonly id="ar-link" value="' + esc(N.link || '') + '"><button class="ar-btn ar-btn-o" id="ar-copy">Copy link</button><button class="ar-btn ar-btn-o" id="ar-copyc">Copy code</button></div>' +
+      h += '<p class="ar-muted">Send this code to your friend. Then prepare to win.</p><div class="ar-code">' + esc(N.code) + '</div><div class="ar-linkrow"><input readonly id="ar-link" value="' + esc(N.link || '') + '"><button class="ar-btn ar-btn-o" id="ar-copy">Copy link</button><button class="ar-btn ar-btn-o" id="ar-copyc">Copy code</button></div>' +
         '<p class="ar-muted ar-small">' + P.cfg.size + '&times;' + P.cfg.size + ' &middot; swap ' + (P.cfg.swap ? 'on' : 'off') + ' &middot; ' + tcLabel(tcOf(P.cfg)) + ' &middot; you play ' + (N.hostColour === 1 ? 'Red' : 'Blue') + (N.room && N.room.transport === 'local' ? ' &middot; same-device mode: open the link in another tab' : '') + '</p>';
     }
     h += '<div class="ar-lobby-st' + (N && N.err ? ' ar-err' : '') + '">' + (N && !N.err && !N.open ? '<span class="ar-spin"></span>' : '') + esc(N ? N.status : '') + '</div>' +
@@ -1152,11 +1233,12 @@
       '</div><aside class="ar-side" id="ar-side">' +
       '<section class="ar-over" id="ar-over" aria-live="polite"></section>' +
       '<section class="ar-players" id="ar-players"><div id="ar-pb-top"></div><div class="ar-bubble" id="ar-bubble" role="status" aria-live="polite"></div><div class="ar-adv" id="ar-adv"></div><div id="ar-pb-bot"></div></section>' +
+      '<section class="ar-comm" id="ar-comm" aria-label="Commentary"><ol class="ar-comm-l" id="ar-comm-l" aria-live="polite"></ol></section>' +
       '<nav class="ar-menu" id="ar-menu" aria-label="Game"></nav>' +
       (hasCoachPanel() ? '<section class="ar-panel ar-ins" id="ar-ins"></section>'
-        : '<p class="ar-realnote ar-muted ar-small" id="ar-real">No engine help during ' + note + '. Review shows the advantage graph and the turning point afterwards.</p>') +
+        : '<p class="ar-realnote ar-muted ar-small" id="ar-real">No help during ' + note + '. Just you. Afterwards, Review shows who was ahead and where it turned.</p>') +
       '<section class="ar-panel ar-mvp"><div class="ar-cardh"><h3>Moves</h3><span class="ar-muted ar-small ar-meta" id="ar-meta"></span></div><div class="ar-moves" id="ar-moves"></div></section>' +
-      (G.mode === 'online' ? '<section class="ar-panel ar-chat"><div class="ar-cardh"><h3>Chat</h3><span class="ar-small" id="ar-netst"></span></div><div class="ar-chatlog" id="ar-chatlog"></div><form id="ar-chatf" class="ar-chatf"><input id="ar-chatin" maxlength="300" placeholder="Say hi" autocomplete="off"><button class="ar-btn ar-btn-o">Send</button></form><button class="ar-link" id="ar-resync">Resync the game</button></section>' : '') +
+      (G.mode === 'online' ? '<section class="ar-panel ar-chat"><div class="ar-cardh"><h3>Chat</h3><span class="ar-small" id="ar-netst"></span></div><div class="ar-chatlog" id="ar-chatlog"></div><form id="ar-chatf" class="ar-chatf"><input id="ar-chatin" maxlength="300" placeholder="Say hi (or gloat a little)" autocomplete="off"><button class="ar-btn ar-btn-o">Send</button></form><button class="ar-link" id="ar-resync">Resync the game</button></section>' : '') +
       '</aside><div class="ar-mbar" id="ar-mbar"></div><div id="ar-sheetbox"></div></div>';
     var gameEl = root.querySelector('.ar-game');
     gameEl.addEventListener('click', function (e) {
@@ -1169,6 +1251,7 @@
       var t = e.target, k = t.getAttribute && t.getAttribute('data-show');
       if (k) { P.show[k] = t.checked; savePrefs(); G.lastSig = null; renderAdv(); renderBoard(); return; }
       if (t.id === 'ar-gchat') { P.chat = t.checked; savePrefs(); }
+      if (t.id === 'ar-gcomm') { P.comm = t.checked; savePrefs(); renderComm(); }
       if (t.id === 'ar-gsound') { setSound(t.checked); renderMenu(); }
     });
     var bh = root.querySelector('#ar-board');
@@ -1190,18 +1273,18 @@
     if (hov) bh.addEventListener('mousemove', function (e) { var t = e.target.closest ? e.target.closest('[data-c]') : null; var c = t ? t.getAttribute('data-c') : null; if (c !== G.hovCell) { G.hovCell = c; hoverGhost(c); } });
     if (G.mode === 'online') {
       root.querySelector('#ar-chatf').onsubmit = function (e) { e.preventDefault(); var i = root.querySelector('#ar-chatin'); sendChat(i.value); i.value = ''; };
-      root.querySelector('#ar-resync').onclick = function () { if (N && N.room) { try { N.room.send({ t: 'sync', game: G.rec }); N.status = 'Sync sent'; } catch (e) { /* ignore */ } renderChat(); } };
+      root.querySelector('#ar-resync').onclick = function () { if (N && N.room) { try { N.room.send({ t: 'sync', game: G.rec }); N.status = 'Sent your board to your opponent'; } catch (e) { /* ignore */ } renderChat(); } };
     }
     G.lastSig = null; G.insBuilt = false; G.hovCell = null; G.amb = null;
   }
   function renderAll() {
     if (!G || view !== 'game' || !root || !root.querySelector('#ar-board')) return;
-    renderBars(); renderAdv(); renderBoard(); renderStatus(); renderOver(); renderMenu(); renderMbar(); renderInsights(); renderMoves(); renderChat(); renderBubble(); renderSheet();
+    renderBars(); renderAdv(); renderBoard(); renderStatus(); renderOver(); renderMenu(); renderMbar(); renderInsights(); renderMoves(); renderChat(); renderBubble(); renderComm(); renderSheet();
   }
   function renderActions() { renderMenu(); renderMbar(); }
   function barHTML(col) {
     var p = G.rec.players[NAME[col]], active = !G.over && toMove() === col, s = seatOf(col);
-    var sub = s === 'bot' ? (LEVELS[G.level] || LEVELS[2]).desc + ' bot' : s === 'remote' ? 'online' : G.mode === 'local' ? (col === 1 ? 'top to bottom' : 'left to right') : (col === 1 ? 'Red, top to bottom' : 'Blue, left to right');
+    var sub = s === 'bot' ? (LEVELS[G.level] || LEVELS[2]).desc : s === 'remote' ? 'online' : G.mode === 'local' ? (col === 1 ? 'top to bottom' : 'left to right') : (col === 1 ? 'Red, top to bottom' : 'Blue, left to right');
     var name = s === 'bot' ? botName(G.level) : p.name;
     var thinking = active && (s === 'bot' && G.botThinking) ? '<span class="ar-dots" aria-label="thinking"><i></i><i></i><i></i></span>' : '';
     var res = G.over && G.rec.result && G.rec.result.winner === NAME[col] ? '<span class="ar-won">won</span>' : '';
@@ -1233,7 +1316,7 @@
     if (!show) { el.style.display = 'none'; return; }
     el.style.display = '';
     var e = G.over && G.rec.result ? (G.rec.result.winner === 'red' ? 1 : 0) : (typeof live === 'number' ? live : curEval());
-    if (!el.firstChild) el.innerHTML = '<span class="ar-adv-l red"></span><div class="ar-advbar" title="Winning chances, as the engine sees them"><i class="ar-adv-r"></i></div><span class="ar-adv-l blue"></span><svg class="ar-spark" viewBox="0 0 100 20" preserveAspectRatio="none" aria-hidden="true"></svg>';
+    if (!el.firstChild) el.innerHTML = '<span class="ar-adv-l red"></span><div class="ar-advbar" title="Who is winning, by the board\'s verdict"><i class="ar-adv-r"></i></div><span class="ar-adv-l blue"></span><svg class="ar-spark" viewBox="0 0 100 20" preserveAspectRatio="none" aria-hidden="true"></svg>';
     el.querySelector('.ar-adv-r').style.width = (e * 100).toFixed(1) + '%';
     if (typeof live !== 'number' && !G.over) {
       if (typeof G.advPrev === 'number' && Math.abs(e - G.advPrev) > 0.15 && G.advPly !== G.rec.moves.length) {
@@ -1283,16 +1366,16 @@
     G.lastSig = sig;
     if (G.fresh >= 0) { o.fresh = G.fresh; G.fresh = -1; }
     host.innerHTML = '<div class="boardwrap">' + window.HexBoard.svg(o) + '</div>';
-    var sv = host.querySelector('svg.board'); if (sv && G.over && hasReview()) sv.setAttribute('aria-label', 'Hex board. Click to review the game.');
+    var sv = host.querySelector('svg.board'); if (sv && G.over && hasReview()) sv.setAttribute('aria-label', 'Hex board. Select a stone to relive the game in Review.');
     syncFx();
     if (G.hovCell) hoverGhost(G.hovCell);
   }
   function renderStatus() {
     var el = root && root.querySelector('#ar-status'); if (!el || !G) return;
     var col = toMove(), s = seatOf(col), t;
-    if (G.over) t = hasReview() ? '<span class="ar-muted ar-small">Click a stone or a move to replay the game in Review.</span>' : '';
+    if (G.over) t = hasReview() ? '<span class="ar-muted ar-small">Tap any stone or move to relive it in Review.</span>' : '';
     else if (G.mode === 'online' && N && !N.open) t = '<span class="ar-warn">' + esc(N.status || 'Not connected') + '</span>';
-    else if (s === 'bot') t = '<span class="ar-muted">' + esc(botName(G.level)) + ' is thinking…</span>';
+    else if (s === 'bot') t = '<span class="ar-muted">' + esc(botName(G.level)) + ' is thinking' + (G.rec.moves.length > 6 && G.rec.moves.length % 5 === 0 ? ' hard…' : '…') + '</span>';
     else if (s === 'remote') t = '<span class="ar-muted">Waiting for ' + esc(G.rec.players[NAME[col]].name) + '…</span>';
     else t = '<b>' + (G.mode === 'local' ? CAP[col] + ' to move' : 'Your move') + '</b> <span class="ar-muted">&middot; ' + (col === 1 ? 'join top and bottom' : 'join left and right') + '</span>';
     if (!G.over && s === 'human' && G.rec.swap && G.rec.moves.length === 1) {
@@ -1314,7 +1397,7 @@
     if (!G.over) {
       if (insightsOn()) h += mbtn('hint', 'Hint', { dis: !myTurn(), title: 'Shortcut: H or Space' });
       if (canUndo()) h += mbtn('undo', 'Take back', { dis: !G.rec.moves.length, title: 'Shortcut: U' });
-      h += mbtn('resign', resignLabel(), { cls: 'ar-link ar-link-bad' + (armed(G.resignArm) ? ' ar-armed' : ''), title: canAbort() ? 'Nothing is recorded before your first move' : 'Click twice to resign' });
+      h += mbtn('resign', resignLabel(), { cls: 'ar-link ar-link-bad' + (armed(G.resignArm) ? ' ar-armed' : ''), title: canAbort() ? 'Nothing is recorded before your first move' : 'Press twice to resign' });
       if (canNew()) h += mbtn('new', 'New game', { title: 'Shortcut: N' });
     } else h += mbtn('new', 'New game', { title: 'Shortcut: N' });
     h += '</div><div class="ar-menu-i">' +
@@ -1361,6 +1444,7 @@
     if (hasCoachPanel()) set += '<div class="ar-sheet-row"><span>Coach</span>' + seg('coachlv', COACH, coachLevel(), 'ar-seg-s') + '</div>';
     if (insightsOn()) set += '<label class="ar-check"><input type="checkbox" data-show="adv"' + (P.show.adv ? ' checked' : '') + '> Advantage bar</label><label class="ar-check"><input type="checkbox" data-show="heat"' + (P.show.heat ? ' checked' : '') + '> Heat map of candidate moves</label>';
     if (hasBot()) set += '<label class="ar-check"><input type="checkbox" id="ar-gchat"' + (P.chat ? ' checked' : '') + '> Opponent chat</label>';
+    if (window.HexCommentary) set += '<label class="ar-check"><input type="checkbox" id="ar-gcomm"' + (P.comm ? ' checked' : '') + '> Commentary</label>';
     set += '<label class="ar-check"><input type="checkbox" id="ar-gsound"' + (soundOn() ? ' checked' : '') + '> Sound</label>';
     var h = '<div class="ar-scrim" data-a="closesheet"></div><aside class="ar-drawer ar-gsheet' + (anim ? ' ar-anim' : '') + '" role="dialog" aria-label="Game menu"><div class="ar-drawer-h"><h2>Game</h2>' + mbtn('closesheet', ICON.close, { cls: 'ar-icon', aria: 'Close' }) + '</div>' +
       '<div class="ar-drawer-b"><div class="ar-sheet-acts">' + acts + '</div><div class="ar-sheet-set">' + set + '</div>' +
@@ -1448,7 +1532,7 @@
     var ply = G.rec.moves.length, col = toMove(), T = G.thinkPly === ply ? G.think : null, humanTurn = seatOf(col) === 'human' && !G.over;
     var fb = G.fb, fbHtml = '';
     if (fb && fb.cls === 'pending') fbHtml = '<span class="ar-spin"></span> ' + esc(fb.text);
-    else if (fb && fb.cls && GRADE[fb.cls]) fbHtml = (fb.brilliant ? HEXTICK : '') + '<span class="ar-g ar-g-' + fb.cls + '">' + (fb.brilliant ? 'Best, and the only one' : GRADE[fb.cls][0]) + '</span> &mdash; ' + esc(fb.text);
+    else if (fb && fb.cls && GRADE[fb.cls]) fbHtml = (fb.brilliant ? HEXTICK : '') + '<span class="ar-g ar-g-' + fb.cls + '">' + (fb.brilliant ? 'Brilliant' : GRADE[fb.cls][0]) + '</span> &mdash; ' + esc(fb.text);
     else if (fb) fbHtml = '<span class="ar-muted">' + esc(fb.text) + '</span>';
     set('#ar-fb', on && !!fbHtml, fbHtml);
     if (on && fb && fb.anim && !fb.animDone) {
@@ -1456,8 +1540,8 @@
       fe.classList.remove('ar-fl', 'ar-shake'); void fe.offsetWidth; fe.classList.add(fb.anim);
     }
     var b0 = T && T.best && T.best[0], bestHtml;
-    if (!humanTurn) bestHtml = '<p class="ar-muted">' + (seatOf(col) === 'bot' ? 'Waiting for ' + esc(botName(G.level)) + '.' : 'Waiting for your turn.') + '</p>';
-    else if (!b0) bestHtml = '<p class="ar-muted">Reading the position…</p>';
+    if (!humanTurn) bestHtml = '<p class="ar-muted">' + (seatOf(col) === 'bot' ? esc(botName(G.level)) + ' is pondering your last move.' : 'Waiting for your turn.') + '</p>';
+    else if (!b0) bestHtml = '<p class="ar-muted">Studying the board…</p>';
     else {
       var pv = (b0.pv && b0.pv.length ? b0.pv : [b0.cell]).slice(0, 6);
       bestHtml = '<div class="ar-bestline" data-pv="' + esc(pv.join(',')) + '" title="Hover or tap to see the line on the board"><p><span class="ar-lbl">Best</span> ' + lineFor(b0) + '</p>' +
@@ -1465,7 +1549,7 @@
     }
     set('#ar-best', on && !!bestHtml, bestHtml);
     var t0 = T && T.threats && T.threats[0], oc = 3 - col;
-    set('#ar-opp', on && full && humanTurn && !!t0, t0 ? dot(oc) + ' ' + CAP[oc] + ' wants <b class="ar-cellname">' + esc(t0.cell) + '</b>' + (b0 && b0.cell === t0.cell ? ' too, so take it first.' : '.') : '');
+    set('#ar-opp', on && full && humanTurn && !!t0, t0 ? dot(oc) + ' ' + CAP[oc] + ' wants <b class="ar-cellname">' + esc(t0.cell) + '</b>' + (b0 && b0.cell === t0.cell ? ' too, so take it first.' : '. Don\'t let them have it.') : '');
     var alt = '';
     if (humanTurn && T) {
       var bl = (T.best || []).slice(1, 3);
@@ -1475,8 +1559,8 @@
       if (T.plan) alt += '<h4>Plan</h4><p>' + esc(T.plan) + '</p>';
       if (b0 && b0.pv && b0.pv.length > 1) alt += '<p class="ar-small ar-muted">Main line: ' + b0.pv.slice(0, 6).map(function (c, k) { return '<span class="ar-pvm ' + NAME[k % 2 ? oc : col] + '">' + esc(c) + '</span>'; }).join(' ') + '</p>';
     }
-    if (hasBot() && G.botNote) alt += '<h4>Last bot move</h4><p>' + G.botNote + '</p>';
-    if (T && T.sims) alt += '<p class="ar-tiny ar-muted">' + T.sims.toLocaleString() + ' simulations' + (realEngine() ? '' : ', basic engine') + '</p>';
+    if (hasBot() && G.botNote) alt += '<h4>' + esc(botName(G.level)) + '\'s last move</h4><p>' + G.botNote + '</p>';
+    if (T && T.sims) alt += '<p class="ar-tiny ar-muted">The coach weighed ' + T.sims.toLocaleString() + ' possible games' + (realEngine() ? '' : ' (a quick look)') + '.</p>';
     box.querySelector('#ar-moreins').style.display = on && full && alt ? '' : 'none';
     var altEl = box.querySelector('#ar-alt'); if (altEl.__h !== alt) { altEl.__h = alt; altEl.innerHTML = alt; }
     box.querySelector('.ar-prog').style.visibility = on && humanTurn ? '' : 'hidden';
@@ -1487,7 +1571,7 @@
     for (var i = 0; i < mv.length; i += 2) {
       h += '<li><span class="ar-mn">' + (i / 2 + 1) + '</span>' + mcell(i) + (mv[i + 1] ? mcell(i + 1) : '<span></span>') + '</li>';
     }
-    h = h ? '<ol>' + h + '</ol>' : '<span class="ar-muted ar-small">No moves yet.</span>';
+    h = h ? '<ol>' + h + '</ol>' : '<span class="ar-muted ar-small">The board is all yours.</span>';
     if (el.__h !== h) { el.__h = h; el.innerHTML = h; el.scrollTop = el.scrollHeight; }
     el.classList.toggle('ar-moves-rv', over);
     var meta = root.querySelector('#ar-meta');
@@ -1500,7 +1584,7 @@
   function renderChat() {
     if (!G || G.mode !== 'online' || !root) return;
     var log = root.querySelector('#ar-chatlog'), st = root.querySelector('#ar-netst'); if (!log) return;
-    log.innerHTML = N && N.chat.length ? N.chat.map(function (c) { return '<div class="ar-cm' + (c.me ? ' me' : '') + '">' + esc(c.text) + '</div>'; }).join('') : '<span class="ar-muted ar-small">Messages stay between the two of you.</span>';
+    log.innerHTML = N && N.chat.length ? N.chat.map(function (c) { return '<div class="ar-cm' + (c.me ? ' me' : '') + '">' + esc(c.text) + '</div>'; }).join('') : '<span class="ar-muted ar-small">Messages stay between the two of you. Trash talk welcome.</span>';
     log.scrollTop = log.scrollHeight;
     if (st) { st.textContent = N ? (N.open ? (N.status || 'connected') : (N.status || 'offline')) : 'offline'; st.className = 'ar-small ' + (N && N.open ? 'ar-ok' : 'ar-warn'); }
   }
@@ -1514,7 +1598,7 @@
     var cfg = Object.assign({}, P.cfg, { mode: 'coach', size: rec.size, swap: !!rec.swap });
     if (N && N.room) { try { N.room.close(); } catch (e) { /* ignore */ } N = null; }
     newGame(cfg, { human: tm, moves: test.moves, clock: null });
-    G.flash = 'Practising from move ' + test.moves.length + ' of the reviewed game. You play ' + CAP[tm] + '.';
+    G.flash = 'Picking up from move ' + test.moves.length + ' of your game. You play ' + CAP[tm] + '. Show them how it should have gone.';
     renderStatus();
   }
 

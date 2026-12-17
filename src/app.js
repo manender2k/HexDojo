@@ -7,6 +7,14 @@
   var COL = { red: 1, blue: 2 }, NAME = [null, 'red', 'blue'], CAP = [null, 'Red', 'Blue'];
   function el(tag, cls, html) { var e = document.createElement(tag); if (cls) e.className = cls; if (html !== undefined) e.innerHTML = html; return e; }
   function dot(col) { return '<span class="dot ' + NAME[col] + '"></span>'; }
+  /* pick a line from a small pool without repeating the previous pick for that pool */
+  var lastPick = {};
+  function pick(key, pool) {
+    if (!pool || !pool.length) return '';
+    var i = Math.floor(Math.random() * pool.length);
+    if (pool.length > 1 && i === lastPick[key]) i = (i + 1 + Math.floor(Math.random() * (pool.length - 1))) % pool.length;
+    lastPick[key] = i; return pool[i];
+  }
 
   /* ---------- storage ---------- */
   var KEY = 'hexdojo.v1', mem = null;
@@ -23,7 +31,7 @@
   function lsSet(k, v) { try { localStorage.setItem(k, JSON.stringify(v)); } catch (e) { /* private mode */ } }
 
   /* ---------- profile, practice days, daily goal ----------
-     hexdojo.profile.v1  = { name, seen }                       (first-run card, sidebar, bot greetings)
+     hexdojo.profile.v1  = { name, seen }                       (first-run card, sidebar, opponent greetings)
      hexdojo.practice.v1 = { days: ['YYYY-MM-DD'], drills: { 'YYYY-MM-DD': n }, goal: 5 }
      Rating and wins come from the Arena's own store (hexdojo.arena.v1), read defensively. */
   var PROF_KEY = 'hexdojo.profile.v1', PRAC_KEY = 'hexdojo.practice.v1', ARENA_KEY = 'hexdojo.arena.v1', GAMES_KEY = 'hexdojo.games.v1';
@@ -87,17 +95,18 @@
     var foot = $('#sidefoot'), top = $('#topx'); if (!foot) return;
     var p = profile(), snd = soundOn(), sig = JSON.stringify([p, snd, editingName, !!shell.collapsed]);
     if (!force && sig === profSig) return; profSig = sig;
-    var nm = p.name || 'Player', bits = [];
-    bits.push(p.rated ? 'Rating ' + p.rating : 'Unrated');
+    var nm = p.name || 'Champion', bits = [];
+    bits.push(p.rated ? 'Rating ' + p.rating : 'New talent');
+    if (p.wins) bits.push(p.wins + (p.wins === 1 ? ' win' : ' wins'));
     if (p.streakDays) bits.push(p.streakDays + '-day streak');
-    var sndBtn = snd === null ? '' : '<button class="side-btn" data-sh="sound" title="' + (snd ? 'Sound on: click to mute' : 'Sound off: click to turn on') + '" aria-pressed="' + (snd ? 'true' : 'false') + '">' + (snd ? I_SND : I_MUTE) + '<span>' + (snd ? 'Sound' : 'Muted') + '</span></button>';
+    var sndBtn = snd === null ? '' : '<button class="side-btn" data-sh="sound" title="' + (snd ? 'Sound is on. Tap to mute' : 'Sound is off. Tap to turn it on') + '" aria-pressed="' + (snd ? 'true' : 'false') + '">' + (snd ? I_SND : I_MUTE) + '<span>' + (snd ? 'Sound' : 'Muted') + '</span></button>';
     foot.innerHTML = (editingName ? '<form class="pf-edit" data-sh="nameform"><input type="text" maxlength="30" aria-label="Your name" value="' + esc(p.name) + '" placeholder="Your name"><button class="btn small" type="submit">Save</button></form>' :
-      '<button class="pf" data-sh="name" title="' + esc(nm) + ' &middot; ' + esc(bits.join(', ')) + ' (click to change your name)"><span class="pf-av" aria-hidden="true">' + esc(nm.charAt(0).toUpperCase()) + '</span><span class="pf-t"><b>' + esc(nm) + '</b><span>' + esc(bits.join(' · ')) + '</span></span></button>') +
+      '<button class="pf" data-sh="name" title="' + esc(nm) + ' &middot; ' + esc(bits.join(', ')) + ' (change your name)"><span class="pf-av" aria-hidden="true">' + esc(nm.charAt(0).toUpperCase()) + '</span><span class="pf-t"><b>' + esc(nm) + '</b><span>' + esc(bits.join(' · ')) + '</span></span></button>') +
       '<div class="side-tools">' + sndBtn + '<button class="side-btn" data-sh="collapse" title="' + (shell.collapsed ? 'Expand sidebar' : 'Collapse sidebar') + '" aria-expanded="' + (shell.collapsed ? 'false' : 'true') + '">' + I_COL + '<span>' + (shell.collapsed ? 'Expand' : 'Collapse') + '</span></button></div>';
     if (top) top.innerHTML = (p.streakDays ? '<span title="Days in a row with practice"><span class="streak-dot">&#9670;</span> ' + p.streakDays + '</span>' : '') + (snd === null ? '' : '<button class="side-btn" data-sh="sound" title="' + (snd ? 'Mute' : 'Sound on') + '" aria-pressed="' + (snd ? 'true' : 'false') + '">' + (snd ? I_SND : I_MUTE) + '</button>');
     var f = foot.querySelector('form');
     if (f) { var inp = f.querySelector('input'); inp.focus(); inp.select();
-      f.onsubmit = function (e) { e.preventDefault(); editingName = false; setName(inp.value); toast(inp.value.trim() ? 'Saved. Hello, ' + inp.value.trim() + '.' : 'Name cleared.'); };
+      f.onsubmit = function (e) { e.preventDefault(); editingName = false; setName(inp.value); toast(inp.value.trim() ? pick('rename', ['Hello, ' + inp.value.trim() + '. Suits you.', inp.value.trim() + '. Opponents will learn to fear it.', 'Saved. ' + inp.value.trim() + ' has a ring to it.']) : 'Name cleared. Mysterious. We like it.'); };
       inp.onkeydown = function (e) { if (e.key === 'Escape') { editingName = false; paintProfile(true); } };
       inp.onblur = function () { setTimeout(function () { if (editingName && !foot.contains(document.activeElement)) { editingName = false; paintProfile(true); } }, 120); };
     }
@@ -121,15 +130,15 @@
     var host = $('#welcome'); if (!host) return;
     var pr = lsGet(PROF_KEY, null);
     if (pr && pr.seen) { host.innerHTML = ''; return; }
-    host.innerHTML = '<div class="card welcome" role="region" aria-label="Welcome"><div class="wl-t"><h2>Welcome to Hex Dojo</h2><p class="muted">Two players, one board, no draws. Connect your two edges before your opponent connects theirs.</p></div>' +
-      '<div class="wl-f"><label class="f">What should the bots call you?<input type="text" id="wl-name" maxlength="30" placeholder="Your name" aria-label="Your name" autocomplete="nickname"></label>' +
-      '</div><div class="wl-b"><button class="btn primary" data-wl="play">Play your first game</button><button class="btn" data-wl="learn">Learn the rules in 2 minutes</button><button class="btn ghost" data-wl="skip">Not now</button></div></div>';
+    host.innerHTML = '<div class="card welcome" role="region" aria-label="Welcome"><div class="wl-t"><h2>Come in, the board is ready</h2><p class="muted">Two players, one board, no draws. Join your two edges before your opponent joins theirs. Simple to learn, and you look like a quick learner.</p></div>' +
+      '<div class="wl-f"><label class="f">What should we call you, champion?<input type="text" id="wl-name" maxlength="30" placeholder="Your name" aria-label="Your name" autocomplete="nickname"></label>' +
+      '</div><div class="wl-b"><button class="btn primary" data-wl="play">Play your first game</button><button class="btn" data-wl="learn">Show me the rules (2 minutes)</button><button class="btn ghost" data-wl="skip">Maybe later</button></div></div>';
     var inp = $('#wl-name');
     var go = function (a) {
       setName(inp.value); host.innerHTML = '';
       if (a === 'play') show('arena', { rematch: true, config: { mode: 'coach' } });
       else if (a === 'learn') { curLesson = 0; show('learn', { lesson: 0 }); }
-      if (inp.value.trim()) toast('Nice to meet you, ' + inp.value.trim() + '.');
+      if (inp.value.trim()) toast(pick('meet', ['Nice to meet you, ' + inp.value.trim() + '. The others have been warned.', 'Welcome, ' + inp.value.trim() + '. We saved you the good seat.', inp.value.trim() + '. Great name. Let\'s make it famous.']));
     };
     host.querySelectorAll('[data-wl]').forEach(function (b) { b.onclick = function () { go(b.getAttribute('data-wl')); }; });
     inp.onkeydown = function (e) { if (e.key === 'Enter') go('play'); else if (e.key === 'Escape') go('skip'); };
@@ -152,9 +161,9 @@
       if (gaveUp) pre = 'The move is <span class="cellname">' + pz.answer.join('</span> or <span class="cellname">') + '</span>. ';
       else if (pz.answer.indexOf(cell) < 0) {
         if (pz.also && pz.also[cell]) pre = pz.also[cell] + ' ';
-        else pre = '<span class="cellname">' + cell + '</span> also works (confirmed by exhaustive search). The model move is <span class="cellname">' + pz.answer[0] + '</span>. ';
+        else pre = '<span class="cellname">' + cell + '</span> also works. We checked every line, and so did you, apparently. The textbook move is <span class="cellname">' + pz.answer[0] + '</span>. ';
       }
-      st.fb = { cls: gaveUp ? '' : 'good', t: gaveUp ? 'Answer' : (st.tries === 0 ? 'Correct, first try' : 'Correct'), html: pre + pz.explain };
+      st.fb = { cls: gaveUp ? '' : 'good', t: gaveUp ? 'Here it is' : (st.tries === 0 ? pick('first', ['First try. Naturally.', 'First try. Show-off.', 'Spotted it at once.', 'Clean. First try.']) : pick('right', ['There it is', 'Got it', 'That\'s the one'])), html: pre + pz.explain };
       render();
       if (onDone) onDone(!gaveUp && st.tries === 0, gaveUp, st.tries);
     }
@@ -169,7 +178,7 @@
       if (rf) st.ghost.push({ cell: rf, colour: opp, label: '!' });
       if (!msg) {
         if (rf) msg = CAP[opp] + ' answers at <span class="cellname">' + rf + '</span> (shown dashed) and ' + (pz.failText || (CAP[me] + ' can no longer reach the goal, whatever follows')) + '.';
-        else msg = pz.wrongDefault || 'That is not it.';
+        else msg = pz.wrongDefault || 'Not that one. Have another look.';
       }
       if (st.tries >= 2 && pz.hint) msg += ' <i>Hint: ' + pz.hint + '</i>';
       st.fb = { cls: 'bad', t: 'Not ' + cell, html: msg };
@@ -178,7 +187,7 @@
     function choose(i) {
       if (st.solved) return;
       var ch = pz.choices[i];
-      if (ch.correct) { st.solved = true; st.fb = { cls: 'good', t: st.tries === 0 ? 'Correct, first try' : 'Correct', html: ch.why + (pz.explain ? ' ' + pz.explain : '') }; render(); if (onDone) onDone(st.tries === 0, false, st.tries); }
+      if (ch.correct) { st.solved = true; st.fb = { cls: 'good', t: st.tries === 0 ? pick('first', ['First try. Naturally.', 'First try. Show-off.', 'Spotted it at once.', 'Clean. First try.']) : pick('right', ['There it is', 'Got it', 'That\'s the one']), html: ch.why + (pz.explain ? ' ' + pz.explain : '') }; render(); if (onDone) onDone(st.tries === 0, false, st.tries); }
       else { st.tries++; st.fb = { cls: 'bad', t: 'Not quite', html: ch.why }; render(); }
     }
     function render() {
@@ -208,7 +217,7 @@
       var foot = el('div', 'row'); foot.style.marginTop = '10px';
       if (!st.solved && !pz.choices) { var g = el('button', 'btn', 'Show answer'); g.onclick = function () { st.tries++; finish(null, true); }; foot.appendChild(g); }
       if (st.solved) { var again = el('button', 'btn', 'Try again'); again.onclick = function () { st = { tries: 0, solved: false, gaveUp: false, ghost: [], fb: null, played: null }; onDone = null; render(); }; foot.appendChild(again); }
-      if (pz.source) foot.appendChild(el('span', 'small muted', 'Checked: ' + esc(pz.checked || '') + ' &middot; Source: ' + esc(pz.source)));
+      if (pz.source) foot.appendChild(el('span', 'small muted', (pz.checked ? 'Every line double-checked' : 'Double-checked') + ' &middot; From ' + esc(pz.source)));
       host.appendChild(foot);
     }
     render();
@@ -239,7 +248,7 @@
       else if (!inited[tab]) { inited[tab] = true; INIT[tab](arg); } else if (REFRESH[tab]) REFRESH[tab](arg);
     } catch (err) {
       if (window.console) console.error('Hex Dojo: view ' + tab + ' failed', err);
-      sec.innerHTML = '<div class="card"><h2>Something went wrong here</h2><p class="muted">This view hit an error. Your saved games and progress are safe.</p><button class="btn primary" onclick="location.reload()">Reload</button></div>';
+      sec.innerHTML = '<div class="card"><h2>This page didn\'t load properly</h2><p class="muted">Your saved games and progress are safe. Reloading usually sorts it out.</p><button class="btn primary" onclick="location.reload()">Reload</button></div>';
     }
     current = tab;
     if (shell.last !== tab) { shell.last = tab; saveShell(); }
@@ -269,10 +278,10 @@
     var m = load(), host = $('#tab-learn'), L = D.lessons;
     var doneN = L.filter(function (x) { return m.lessons[x.id]; }).length;
     var solved = D.drills.filter(function (d) { return m.drills[d.id] && m.drills[d.id].solved; }).length;
-    host.innerHTML = '<div class="card"><h2>Today\'s session</h2><p class="muted">Twenty focused minutes beat two unfocused hours. Work left to right.</p>' +
+    host.innerHTML = '<div class="card"><h2>Today\'s session</h2><p class="muted">Twenty focused minutes beat two distracted hours. Left to right, and you\'ll be dangerous by dinner.</p>' +
       '<div class="plan"><button data-go="learn"><b>1. One lesson</b><span>' + doneN + ' of ' + L.length + ' done</span></button>' +
       '<button data-go="drills"><b>2. Five drills</b><span>' + Math.min(profile().drillsToday, profile().goal) + ' of ' + profile().goal + ' today &middot; ' + solved + ' of ' + D.drills.length + ' solved</span></button>' +
-      '<button data-go="replay"><b>3. Guess the expert</b><span>' + (D.games.length ? D.games.length + ' annotated games' : 'games not loaded yet') + '</span></button>' +
+      '<button data-go="replay"><b>3. Guess the expert</b><span>' + (D.games.length ? D.games.length + ' annotated games' : 'none here yet') + '</span></button>' +
       '<button data-go="arena"><b>4. One game</b><span>ask the seven questions each move</span></button></div></div>' +
       '<div class="grid" style="margin-top:24px"><div class="card" id="lesson"></div><div class="card"><h3>Lessons</h3><div class="list" id="lessonlist"></div></div></div>';
     host.querySelectorAll('[data-go]').forEach(function (b) { b.onclick = function () { var g = b.getAttribute('data-go'); if (g === 'learn') $('#lesson').scrollIntoView({ behavior: 'smooth' }); else show(g); }; });
@@ -299,7 +308,7 @@
       var g = el('button', last ? 'btn primary' : 'btn', 'Try it in a game'); g.title = 'A coached game on a small 5 x 5 board'; g.onclick = tryInGame; row.appendChild(g);
       var d = el('button', 'btn ghost', 'Practise in Drills'); d.onclick = function () { show('drills'); }; row.appendChild(d);
       nx.appendChild(row);
-      if (last && firstTime && L.every(function (x) { return m.lessons[x.id]; })) { if (window.HexSfx) HexSfx.play('good'); toast('All lessons done. Time to play.'); }
+      if (last && firstTime && L.every(function (x) { return m.lessons[x.id]; })) { if (window.HexSfx) HexSfx.play('good'); toast('Every lesson done. The Arena has been expecting you.'); }
       var fb = nx.querySelector('.row button'); if (fb) { fb.focus({ preventScroll: true }); }
       nx.scrollIntoView({ behavior: 'smooth', block: 'nearest' });
     });
@@ -333,7 +342,7 @@
     var p = profile(), n = p.drillsToday, goal = p.goal, f = Math.min(1, n / goal), c = 2 * Math.PI * 15, done = n >= goal;
     return '<div class="goal' + (done ? ' done' : '') + '" id="goalbox"' + (pop ? '' : ' style="animation:none"') + '><svg class="goal-ring" viewBox="0 0 36 36" aria-hidden="true"' + (pop ? '' : ' style="animation:none"') + '><circle class="gr-bg" cx="18" cy="18" r="15"/>' +
       '<circle class="gr-fg" cx="18" cy="18" r="15" stroke-dasharray="' + c.toFixed(2) + '" stroke-dashoffset="' + (c * (1 - f)).toFixed(2) + '" transform="rotate(-90 18 18)"/></svg>' +
-      '<div><b>' + (done ? 'Daily goal reached' : Math.min(n, goal) + ' of ' + goal + ' drills today') + '</b><span>' + (done ? n + ' drills today' + (p.streakDays > 1 ? ', ' + p.streakDays + '-day streak' : '') + '. Extra ones still count.' : (p.streakDays ? p.streakDays + '-day streak. ' : '') + 'Press Enter for the next drill.') + '</span></div></div>';
+      '<div><b>' + (done ? 'Daily goal done' : Math.min(n, goal) + ' of ' + goal + ' drills today') + '</b><span>' + (done ? n + ' drills today' + (p.streakDays > 1 ? ', ' + p.streakDays + '-day streak' : '') + '. Extra ones still count.' : (p.streakDays ? p.streakDays + '-day streak. ' : '') + 'Press Enter for the next drill.') + '</span></div></div>';
   }
   function nextDrill() { curDrill = pickNext(curDrill); renderDrills(); window.scrollTo(0, 0); }
   function renderDrills() {
@@ -365,9 +374,9 @@
       save(); drillDone = true;
       var before = profile().drillsToday, pc = markPractised('drill'), after = pc.drills[today()] || 0;
       var gb = $('#goalbox'); if (gb) gb.outerHTML = goalHTML(before < pc.goal && after >= pc.goal);
-      if (before < pc.goal && after >= pc.goal) { if (window.HexSfx) HexSfx.play('good'); toast('Daily goal reached: ' + pc.goal + ' drills. See you tomorrow.', 3600); }
+      if (before < pc.goal && after >= pc.goal) { if (window.HexSfx) HexSfx.play('good'); toast(pick('goal', ['Daily goal done: ' + pc.goal + ' drills. Sharp as ever.', pc.goal + ' drills down. Your opponents should be nervous.', 'Goal reached. Same time tomorrow, champion?']), 3600); }
       var keep = host.querySelector('#drillpz'), nextBtn = $('#nextdrill');
-      $('#whynext').textContent = first ? 'Streak ' + m.streak + '. This one returns later for review.' : 'This one will come back after two more drills.';
+      $('#whynext').textContent = first ? (m.streak >= 3 ? pick('dstreak', [m.streak + ' in a row. Someone call the Grandmaster.', m.streak + ' straight. You make it look easy.', 'Streak ' + m.streak + '. Unstoppable, frankly.']) : 'Streak ' + m.streak + '. It comes back later, just to check.') : 'This one comes back in two drills. It owes you a rematch.';
       host.querySelector('.stats').innerHTML = '<div><b>' + m.score + '</b><span>score</span></div><div><b>' + m.streak + '</b><span>streak</span></div><div><b>' + m.best + '</b><span>best streak</span></div><div><b>' + D.drills.filter(function (x) { return m.drills[x.id] && m.drills[x.id].solved; }).length + '/' + D.drills.length + '</b><span>solved</span></div>';
       if (keep && nextBtn) nextBtn.focus();
     });
@@ -387,7 +396,7 @@
     var host = $('#tab-replay');
     if (!D.games.length) {
       stopAuto();
-      host.innerHTML = '<div class="card"><h2>Expert games</h2><p>No expert games are bundled yet. Your own finished games live in the <b>Review</b> tab, where you can step through them with full analysis.</p><p><button class="btn primary" onclick="HexDojo.show(\'review\')">Open Review</button></p></div>';
+      host.innerHTML = '<div class="card"><h2>Expert games</h2><p>No expert games here yet. Your own games live in <b>Review</b>, and frankly they\'re the more interesting ones.</p><p><button class="btn primary" onclick="HexDojo.show(\'review\')">Open Review</button></p></div>';
       return;
     }
     var G = D.games[rp.g], g = G.game, n = g.size, total = g.moves.length;
@@ -397,7 +406,7 @@
     if (pos.last) { var lp = C.parseCell(pos.last); lastIdx = lp.r * n + lp.c; }
     var over = rp.k === total, w = C.winner(pos.board, n), path = w ? C.winPath(pos.board, n, w) : null;
     var notes = (G.notes && G.notes.notes) || {}, cur = rp.k > 0 ? g.moves[rp.k - 1] : null;
-    var note = rp.k === 0 ? (G.notes && G.notes.intro) || 'Start position. Press Next, or switch on guessing and predict each move before you see it.' : (notes[String(rp.k)] || (cur && cur.note) || '');
+    var note = rp.k === 0 ? (G.notes && G.notes.intro) || 'Start position. Press Next, or switch on guessing and call each move before it happens.' : (notes[String(rp.k)] || (cur && cur.note) || '');
     var nextMv = rp.k < total ? g.moves[rp.k] : null, nextCol = rp.k % 2 === 0 ? 1 : 2;
     var title = (G.notes && G.notes.title) || (g.red + ' vs ' + g.blue);
     var html = '<div class="grid"><div class="card"><h2>' + esc(title) + '</h2>' +
@@ -409,7 +418,7 @@
       '<label class="row small"><input type="checkbox" id="rpguess"' + (rp.guess ? ' checked' : '') + '> Guess the next move</label></div>' +
       (rp.guess ? '<div class="fb' + (rp.fb ? ' ' + rp.fb.cls : '') + '">' + (rp.fb ? rp.fb.html : '') + (over ? ' End of game.' : ' Now predict move ' + (rp.k + 1) + ' for ' + dot(nextCol) + ' <b>' + CAP[nextCol] + '</b>: click a cell' + (g.swap && rp.k === 1 ? ' or press Swap' : '') + '.') + ' <span class="muted">Matched ' + rp.hits + ' of ' + rp.total + '.</span></div>' : '') +
       (g.swap && rp.k === 1 && rp.guess ? '<div class="row" style="margin-top:8px"><button class="btn" id="rpswap">Guess: Swap</button></div>' : '') +
-      '<div class="note" style="margin-top:14px">' + (note ? esc(note) : '<span class="muted">No comment for this move.</span>') + '</div>' +
+      '<div class="note" style="margin-top:14px">' + (note ? esc(note) : '<span class="muted">Nothing to add on this one.</span>') + '</div>' +
       (w && over ? '<div class="status win" style="margin-top:8px">' + CAP[w] + ' has connected and wins.</div>' : '') + '</div>' +
       '<div class="card"><h3>Moves</h3><div class="moves" id="rpmoves"></div></div>' +
       '<div class="card"><h3>Games</h3><div class="list" id="rpgames"></div></div></div></div>';
@@ -430,9 +439,9 @@
     function go(k) { rp.k = k; rp.fb = null; rp.ghost = []; renderReplay(); }
     function guess(cell) {
       var real = nextMv.m; rp.total++;
-      if (cell === real) { rp.hits++; rp.fb = { cls: 'good', html: '<b>Matched the expert:</b> <span class="cellname">' + esc(real) + '</span>.' }; rp.ghost = []; }
+      if (cell === real) { rp.hits++; rp.fb = { cls: 'good', html: '<b>Same move as the expert:</b> <span class="cellname">' + esc(real) + '</span>.' }; rp.ghost = []; }
       else {
-        rp.fb = { cls: 'bad', html: 'You chose <span class="cellname">' + esc(cell) + '</span>; the expert played <span class="cellname">' + esc(real) + '</span>. Read the comment and ask what the expert saw.' };
+        rp.fb = { cls: 'bad', html: 'You chose <span class="cellname">' + esc(cell) + '</span>; the expert played <span class="cellname">' + esc(real) + '</span>. Read the note and see what they saw.' };
         rp.ghost = cell === 'swap' || real === 'swap' ? [] : [{ cell: cell, colour: nextCol, label: '?' }];
       }
       rp.k++; renderReplay();
@@ -487,7 +496,7 @@
   })();
 
   /* ---------- PLAY ---------- */
-  var LEVELS = [{ name: 'Beginner', sims: 300 }, { name: 'Club', sims: 2500 }, { name: 'Strong', sims: 12000 }, { name: 'Expert', sims: 40000 }];
+  var LEVELS = [{ name: 'Pebble · just started', sims: 300 }, { name: 'Apprentice · keen', sims: 2500 }, { name: 'Ronin · seasoned', sims: 12000 }, { name: 'Sensei · formidable', sims: 40000 }];
   var FAIR = { 5: ['a3', 'b2', 'e3', 'd4'], 7: ['a3', 'b2', 'g5', 'f6', 'a5'], 9: ['a3', 'b2', 'i7', 'h8', 'c2'], 11: ['a3', 'c2', 'i10', 'k9', 'a10', 'k2'] };
   var pl = { g: null, human: 1, level: 1, thinking: false, hint: null, msg: '', est: null, progress: 0 };
   INIT.play = function () {
@@ -498,7 +507,7 @@
       '<label class="f">Board<select id="plsize"><option value="5">5 x 5</option><option value="7" selected>7 x 7</option><option value="9">9 x 9</option><option value="11">11 x 11</option></select></label>' +
       '<label class="f">You play<select id="plcol"><option value="1">Red (moves first)</option><option value="2">Blue (second)</option></select></label>' +
       '<label class="f">Swap rule<select id="plswaprule"><option value="0">off</option><option value="1">on</option></select></label>' +
-      '<label class="f">Bot level<select id="pllevel">' + LEVELS.map(function (l, i) { return '<option value="' + i + '"' + (i === 1 ? ' selected' : '') + '>' + l.name + ' (' + l.sims.toLocaleString() + ' simulations)</option>'; }).join('') + '</select></label></div>' +
+      '<label class="f">Opponent<select id="pllevel">' + LEVELS.map(function (l, i) { return '<option value="' + i + '"' + (i === 1 ? ' selected' : '') + '>' + l.name + '</option>'; }).join('') + '</select></label></div>' +
       '<p class="small muted" style="margin-bottom:0">Changes apply when you press New game. <span class="r">Red</span> links top and bottom; <span class="b">Blue</span> links left and right. With the swap rule on, Blue may answer the first move by swapping: the red stone is replaced by a blue stone on the mirrored cell.</p></div>' +
       '<div class="card"><h3>Coach at the board</h3><p class="small" id="plcoach"></p><ol class="small" style="padding-left:18px;margin:0"><li>Anything forced?</li><li>My weakest link, their weakest link?</li><li>Ladders and escapes?</li></ol><div class="row" style="margin-top:8px"><button class="btn" id="plcard">Open the coach card</button></div></div></div></div>';
     $('#plnew').onclick = newGame; $('#plundo').onclick = undo; $('#plhint').onclick = hint; $('#plswap').onclick = function () { humanMove('swap'); };
@@ -519,15 +528,15 @@
     var myTurn = !w && !pl.thinking && pos.toMove === pl.human;
     mountBoard($('#plboard'), { cols: n, rows: n, board: pos.board, edges: { top: 'red', bottom: 'red', left: 'blue', right: 'blue' }, numbers: numbers, last: lastIdx, path: w ? C.winPath(pos.board, n, w) : null, hint: myTurn ? pl.hint : null, clickable: myTurn }, myTurn ? humanMove : null);
     var s = $('#plstatus'); s.className = 'status' + (w ? ' win' : '');
-    if (w) s.innerHTML = dot(w) + ' ' + CAP[w] + ' wins' + (w === pl.human ? '. Well played: the winning chain is ringed in gold.' : '. Replay it with Undo and find where a link broke.');
-    else if (pl.thinking) s.innerHTML = dot(pos.toMove) + ' Bot is thinking...';
+    if (w) s.innerHTML = dot(w) + ' ' + CAP[w] + ' wins' + (w === pl.human ? '. Beautiful. The winning chain is ringed in gold.' : '. Lucky them. Undo a few moves and find the link that slipped.');
+    else if (pl.thinking) s.innerHTML = dot(pos.toMove) + ' Your opponent is thinking…';
     else s.innerHTML = dot(pos.toMove) + ' Your move (' + CAP[pl.human] + ', ' + (pl.human === 1 ? 'top to bottom' : 'left to right') + ')';
     $('#plbar').style.width = (pl.thinking ? Math.round(pl.progress * 100) : 0) + '%';
     $('#plswap').style.display = myTurn && g.swap && g.moves.length === 1 ? '' : 'none';
     $('#plundo').disabled = !g.moves.some(function (x, i) { return (i % 2 === 0 ? 1 : 2) === pl.human; });
     $('#plhint').disabled = !myTurn;
     $('#plinfo').innerHTML = (pl.msg || '') + (g.moves.length ? ' Moves: ' + g.moves.map(function (x, i) { return (i + 1) + '.' + x.m; }).join(' ') : '');
-    $('#plcoach').innerHTML = pl.est !== null ? 'The bot rates its own winning chances at about <b>' + Math.round(pl.est * 100) + '%</b> after its last move. Treat it as a rough signal: above 70% means one of your links is in trouble.' : 'Before each move, run the first three questions of the checklist:';
+    $('#plcoach').innerHTML = pl.est !== null ? 'Your opponent feels about <b>' + Math.round(pl.est * 100) + '%</b> sure of themselves. A rough signal: above 70% means one of your links needs attention.' : 'Before each move, run the first three questions of the checklist:';
   }
   function humanMove(mv) {
     if (pl.thinking) return;
@@ -546,7 +555,7 @@
       // opening: centre without swap; a modest edge-side stone when the opponent may swap
       var mv = C.cellName((n - 1) / 2, (n - 1) / 2);
       if (g.swap) { var f = FAIR[n]; mv = f[Math.floor(Math.random() * f.length)]; }
-      return later(function () { botPlay(mv, null, g.swap ? 'The bot opens modestly because you may swap.' : 'Without the swap rule the bot takes the centre.'); });
+      return later(function () { botPlay(mv, null, g.swap ? 'Your opponent opens modestly. They know you might swap.' : 'No swap rule, so your opponent grabs the centre.'); });
     }
     var win = C.instantWin(pos.board, n, bot);
     if (win >= 0) return later(function () { botPlay(C.cellName(win % n, (win - win % n) / n), 1, ''); });
@@ -554,8 +563,8 @@
     if (block >= 0) return later(function () { botPlay(C.cellName(block % n, (block - block % n) / n), null, ''); });
     Runner.run(pos.board, n, bot, sims, function (p) { pl.progress = p; var bar = $('#plbar'); if (bar) bar.style.width = Math.round(p * 100) + '%'; }, function (res) {
       var best = res[0];
-      if (g.swap && g.moves.length === 1 && best.winrate < 0.5) return botPlay('swap', 1 - best.winrate, 'The bot swapped: it judged your opening too strong. Your stone is now blue on the mirrored cell, and you still play Red.');
-      if (pl.level === 0 && res.length > 2 && Math.random() < 0.3) best = res[1 + Math.floor(Math.random() * 2)]; // the beginner bot sometimes slips
+      if (g.swap && g.moves.length === 1 && best.winrate < 0.5) return botPlay('swap', 1 - best.winrate, 'Your opponent swapped. Your opening was too good to leave alone. That stone is now blue on the mirrored cell, and you still play Red.');
+      if (pl.level === 0 && res.length > 2 && Math.random() < 0.3) best = res[1 + Math.floor(Math.random() * 2)]; // the gentlest opponent sometimes slips
       botPlay(best.cell, best.winrate, '');
     });
   }
@@ -571,13 +580,13 @@
     var win = C.instantWin(pos.board, n, pl.human);
     if (win >= 0) { pl.hint = win; pl.msg = 'Hint: one move finishes the game.'; return renderPlay(); }
     var block = C.instantWin(pos.board, n, 3 - pl.human);
-    if (block >= 0) { pl.hint = block; pl.msg = 'Hint: this is forced; the opponent wins there next move.'; return renderPlay(); }
-    pl.msg = 'Coach is reading the position...'; $('#plhint').disabled = true; $('#plinfo').textContent = pl.msg;
+    if (block >= 0) { pl.hint = block; pl.msg = 'Hint: this one is forced. Your opponent wins there next move otherwise.'; return renderPlay(); }
+    pl.msg = 'Coach is reading the position…'; $('#plhint').disabled = true; $('#plinfo').textContent = pl.msg;
     var mine = g.moves.length;
     Runner.run(pos.board, n, pl.human, Math.max(8000, LEVELS[pl.level].sims), function (p) { var bar = $('#plbar'); if (bar) bar.style.width = Math.round(p * 100) + '%'; }, function (res) {
       if (pl.g !== g || g.moves.length !== mine) return;
       pl.hint = res[0].idx;
-      pl.msg = 'Hint: <b>' + res[0].cell + '</b> (dashed ring), about ' + Math.round(res[0].winrate * 100) + '% for you in the simulations.' + (res[1] ? ' Second choice: ' + res[1].cell + '.' : '') + ' Before you play it, name the link it builds or breaks.';
+      pl.msg = 'Hint: <b>' + res[0].cell + '</b> (dashed ring), about ' + Math.round(res[0].winrate * 100) + '% for you, by the board\'s reckoning.' + (res[1] ? ' Second choice: ' + res[1].cell + '.' : '') + ' Before you play it, name the link it builds or breaks.';
       renderPlay();
     });
   }

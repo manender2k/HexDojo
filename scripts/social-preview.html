@@ -1,0 +1,90 @@
+<!doctype html>
+<html lang="en">
+<head>
+<meta charset="utf-8">
+<title>Hex Dojo social preview</title>
+<!--
+  Renders the 1280x640 GitHub social preview (docs/social-preview.png) from the app's own
+  board and dragon code, frozen at one moment of the victory animation.
+  Capture:  chrome --headless --hide-scrollbars --window-size=1280,640 --screenshot=out.png "http://127.0.0.1:PORT/scripts/social-preview.html?t=2360"
+-->
+<script>
+/* A manual clock: the page jumps the animation straight to ?t= ms, so a headless screenshot is exact. */
+(function () {
+  var T = 0, raf = [], timers = [], made = [];
+  var target = +(new URLSearchParams(location.search).get('t') || 2360);
+  performance.now = function () { return T; };
+  var D0 = Date.now(); Date.now = function () { return D0 + T; };
+  window.requestAnimationFrame = function (f) { raf.push(f); return raf.length; };
+  window.cancelAnimationFrame = function () {};
+  window.setTimeout = function (f, ms) { timers.push({ at: T + (ms || 0), f: f }); return timers.length; };
+  window.clearTimeout = function (id) { if (timers[id - 1]) timers[id - 1].f = null; };
+  var anim = Element.prototype.animate;
+  Element.prototype.animate = function (k, o) { var a = anim.call(this, k, o); a.pause(); made.push({ a: a, at: T }); return a; };
+  window.__advance = function () {
+    var start = T;
+    while (T < start + target) {
+      T += 16;
+      timers.slice().forEach(function (x) { if (x.f && x.at <= T) { var f = x.f; x.f = null; f(); } });
+      var q = raf; raf = []; q.forEach(function (f) { f(T); });
+    }
+    made.forEach(function (m) { try { m.a.currentTime = T - m.at; } catch (e) {} });
+    document.documentElement.setAttribute('data-ready', '1');
+  };
+})();
+</script>
+<link rel="stylesheet" href="../src/style.css">
+<link rel="stylesheet" href="../src/fx.css">
+<style>
+  :root {
+    --bg: #181715; --panel: #1f1e1b; --panel-2: #252320; --ink: #ebe7df; --muted: #a39d92; --line: #34312c;
+    --cell: #2b2925; --cell-line: #6b665c; --hover: #4a4230;
+    --red: #e0645a; --blue: #6b9be0; --red-soft: #46241f; --blue-soft: #1f2d45;
+    --accent: #8fc0a6; --accent-ink: #12201a; --gold: #d9b45c; --stone-line: #0e0d0c; color-scheme: dark;
+  }
+  html, body { margin: 0; width: 1280px; height: 640px; overflow: hidden; background: #0c0c0e; }
+  body { background: radial-gradient(ellipse 520px 340px at 16% 50%, rgba(143,216,174,.07), transparent 70%), #0c0c0e; color: var(--ink); font-family: var(--font); }
+  .copy { position: absolute; left: 80px; top: 0; bottom: 0; width: 540px; display: flex; flex-direction: column; justify-content: center; z-index: 2; }
+  .logo { display: flex; align-items: center; gap: 12px; margin-bottom: 22px; }
+  .logo svg { width: 44px; height: 44px; }
+  .logo span { font-family: var(--serif); font-size: 24px; color: var(--muted); letter-spacing: .02em; }
+  h1 { font-family: var(--serif); font-size: 58px; line-height: 1.08; margin: 0 0 20px; font-weight: 600; color: #f3efe6; }
+  .tag { font-size: 22px; line-height: 1.45; color: #cfc9bd; margin: 0 0 26px; max-width: 470px; }
+  .tag b { color: #8fd8ae; font-weight: 600; }
+  .pills { display: flex; flex-wrap: wrap; gap: 10px; }
+  .pills span { font-size: 15px; padding: 6px 13px; border: 1px solid #3d3a33; border-radius: 999px; color: #bdb6a9; background: rgba(255,255,255,.03); }
+  .url { margin-top: 26px; font-family: var(--mono); font-size: 15px; color: #8b857a; }
+  #board { position: absolute; left: 660px; top: 170px; width: 540px; }
+  #board .boardwrap svg { max-width: 540px !important; width: 540px; }
+</style>
+</head>
+<body>
+<div class="copy">
+  <div class="logo">
+    <svg viewBox="0 0 26 26" aria-hidden="true"><polygon points="13,1 23.4,7 23.4,19 13,25 2.6,19 2.6,7" fill="#e0645a"/><polygon points="13,8 17.3,10.5 17.3,15.5 13,18 8.7,15.5 8.7,10.5" fill="#6b9be0"/></svg>
+    <span>Hex Dojo</span>
+  </div>
+  <h1>Join your edges.<br>Wake the dragon.</h1>
+  <p class="tag">Master the board game Hex with a <b>coach at your elbow</b>, five rivals with attitude and live commentary.</p>
+  <div class="pills"><span>Coached play</span><span>Game review</span><span>Online</span><span>Free &amp; offline</span></div>
+  <div class="url">manender2k.github.io/HexDojo</div>
+</div>
+<div id="board"></div>
+<script src="../src/core.js"></script>
+<script src="../src/board.js"></script>
+<script src="../src/fx.js"></script>
+<script>
+(function () {
+  var C = HexCore, n = 7, host = document.getElementById('board');
+  var ix = function (c, r) { return r * n + c; };
+  var red = [[3,0],[3,1],[2,2],[2,3],[2,4],[1,5],[1,6],[5,3]], blue = [[1,2],[3,2],[4,2],[3,3],[0,4],[4,4],[2,5],[5,1],[1,1],[5,5]];
+  var b = new Int8Array(n * n);
+  red.forEach(function (p) { b[ix(p[0], p[1])] = 1; }); blue.forEach(function (p) { b[ix(p[0], p[1])] = 2; });
+  var path = C.winPath(b, n, 1), last = ix(2, 3);
+  host.innerHTML = '<div class="boardwrap">' + HexBoard.svg({ cols: n, rows: n, board: b, edges: { top: 'red', bottom: 'red', left: 'blue', right: 'blue' }, path: path, last: last, scale: 3 }) + '</div>';
+  HexFx.victory(host, { size: n, winPath: path, winner: 1, mover: 'you', last: last, flawless: /gold/.test(location.search) });
+  window.__advance();
+})();
+</script>
+</body>
+</html>

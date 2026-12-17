@@ -128,12 +128,12 @@
     var m = load(), host = $('#tab-learn'), L = D.lessons;
     var doneN = L.filter(function (x) { return m.lessons[x.id]; }).length;
     var solved = D.drills.filter(function (d) { return m.drills[d.id] && m.drills[d.id].solved; }).length;
-    host.innerHTML = '<div class="card"><h2>Your session plan</h2><p class="muted small">Twenty focused minutes beat two unfocused hours. Work left to right; each block feeds the next.</p>' +
+    host.innerHTML = '<div class="card"><h2>Today\'s session</h2><p class="muted">Twenty focused minutes beat two unfocused hours. Work left to right.</p>' +
       '<div class="plan"><button data-go="learn"><b>1. One lesson</b><span>' + doneN + ' of ' + L.length + ' done</span></button>' +
       '<button data-go="drills"><b>2. Five drills</b><span>' + solved + ' of ' + D.drills.length + ' solved; misses return</span></button>' +
       '<button data-go="replay"><b>3. Guess the expert</b><span>' + (D.games.length ? D.games.length + ' annotated games' : 'games not loaded yet') + '</span></button>' +
-      '<button data-go="play"><b>4. One game</b><span>ask the seven questions each move</span></button></div></div>' +
-      '<div class="grid" style="margin-top:14px"><div class="card" id="lesson"></div><div class="card"><h3>Lessons</h3><div class="list" id="lessonlist"></div></div></div>';
+      '<button data-go="arena"><b>4. One game</b><span>ask the seven questions each move</span></button></div></div>' +
+      '<div class="grid" style="margin-top:24px"><div class="card" id="lesson"></div><div class="card"><h3>Lessons</h3><div class="list" id="lessonlist"></div></div></div>';
     host.querySelectorAll('[data-go]').forEach(function (b) { b.onclick = function () { var g = b.getAttribute('data-go'); if (g === 'learn') $('#lesson').scrollIntoView({ behavior: 'smooth' }); else show(g); }; });
     var list = $('#lessonlist');
     L.forEach(function (ls, i) {
@@ -142,7 +142,7 @@
       list.appendChild(b);
     });
     var ls = L[curLesson], box = $('#lesson');
-    box.innerHTML = '<div class="row" style="justify-content:space-between"><h2>' + (curLesson + 1) + '. ' + esc(ls.title) + '</h2><span class="pill">Lesson ' + (curLesson + 1) + ' of ' + L.length + '</span></div>' +
+    box.innerHTML = '<p class="small muted" style="margin:0 0 4px">Lesson ' + (curLesson + 1) + ' of ' + L.length + '</p><h2>' + esc(ls.title) + '</h2>' +
       '<div>' + ls.body + '</div><h3 style="margin-top:10px">Try it</h3><div id="lessonpz"></div><div id="lessonnext"></div>';
     PuzzleView($('#lessonpz'), ls.puzzle, function () {
       m.lessons[ls.id] = true; save();
@@ -180,9 +180,9 @@
   function renderDrills() {
     var m = load(), host = $('#tab-drills'), d = D.drills[curDrill];
     var solved = D.drills.filter(function (x) { return m.drills[x.id] && m.drills[x.id].solved; }).length;
-    host.innerHTML = '<div class="grid"><div class="card"><div class="row" style="justify-content:space-between"><h2>Drill ' + (curDrill + 1) + ': ' + esc(d.title) + '</h2><span class="pill">' + esc(d.tier) + '</span></div><div id="drillpz"></div><div class="row" style="margin-top:12px"><button class="btn primary" id="nextdrill">Next drill</button><span class="small muted" id="whynext"></span></div></div>' +
+    host.innerHTML = '<div class="grid"><div class="card"><p class="small muted" style="margin:0 0 4px">Drill ' + (curDrill + 1) + ' &middot; ' + esc(d.tier) + '</p><h2>' + esc(d.title) + '</h2><div id="drillpz"></div><div class="row" style="margin-top:12px"><button class="btn primary" id="nextdrill">Next drill</button><span class="small muted" id="whynext"></span></div></div>' +
       '<div><div class="card"><div class="stats"><div><b>' + m.score + '</b><span>score</span></div><div><b>' + m.streak + '</b><span>streak</span></div><div><b>' + m.best + '</b><span>best streak</span></div><div><b>' + solved + '/' + D.drills.length + '</b><span>solved</span></div></div>' +
-      '<div class="bar" style="margin-top:10px"><i style="width:' + Math.round(100 * solved / D.drills.length) + '%"></i></div>' +
+      '<div class="bar" style="margin-top:14px"><i style="width:' + Math.round(100 * solved / D.drills.length) + '%"></i></div>' +
       '<p class="small muted" style="margin-bottom:0">First try +10, second +5, later +2. A missed drill comes back after two others; solved drills return at growing intervals.</p></div>' +
       '<div class="card"><h3>All drills</h3><div id="chips"></div><div class="row" style="margin-top:12px"><button class="btn danger" id="resetdrills">Reset progress</button></div></div></div></div>';
     var chips = $('#chips'), lastTier = null, box = null;
@@ -237,16 +237,16 @@
     var note = rp.k === 0 ? (G.notes && G.notes.intro) || 'Start position. Press Next, or switch on guessing and predict each move before you see it.' : (notes[String(rp.k)] || (cur && cur.note) || '');
     var nextMv = rp.k < total ? g.moves[rp.k] : null, nextCol = rp.k % 2 === 0 ? 1 : 2;
     var title = (G.notes && G.notes.title) || (g.red + ' vs ' + g.blue);
-    var html = '<div class="grid"><div class="card"><div class="row" style="justify-content:space-between"><h2>' + esc(title) + '</h2><span class="pill">' + n + 'x' + n + (g.swap ? ', swap rule' : ', no swap') + '</span></div>' +
-      '<div class="row small"><span class="pill red">Red: ' + esc(g.red || 'Red') + '</span><span class="pill blue">Blue: ' + esc(g.blue || 'Blue') + '</span>' + (g.result ? '<span class="pill">Result: ' + esc(g.result) + ' wins</span>' : '<span class="pill">in progress</span>') + '</div>' +
+    var html = '<div class="grid"><div class="card"><h2>' + esc(title) + '</h2>' +
+      '<p class="small muted" style="margin:0">' + dot(1) + ' <span class="r">' + esc(g.red || 'Red') + '</span> &nbsp;vs&nbsp; ' + dot(2) + ' <span class="b">' + esc(g.blue || 'Blue') + '</span> &middot; ' + n + 'x' + n + (g.swap ? ', swap rule' : ', no swap') + ' &middot; ' + (g.result ? esc(CAP[COL[g.result]] || g.result) + ' won' : 'in progress') + '</p>' +
       '<div id="rpboard" style="margin-top:8px"></div>' +
-      '<div class="row" style="margin-top:8px;justify-content:center"><button class="btn" id="rpfirst" title="First">&#9198;</button><button class="btn" id="rpprev">&#9664; Prev</button><button class="btn primary" id="rpnext">Next &#9654;</button><button class="btn" id="rplast" title="Last">&#9197;</button><button class="btn' + (rp.timer ? ' on' : '') + '" id="rpauto">' + (rp.timer ? 'Pause' : 'Autoplay') + '</button>' +
+      '<div class="row" style="margin-top:8px;justify-content:center"><button class="btn" id="rpfirst" title="First">&laquo;</button><button class="btn" id="rpprev">&lsaquo; Prev</button><button class="btn primary" id="rpnext">Next &rsaquo;</button><button class="btn" id="rplast" title="Last">&raquo;</button><button class="btn' + (rp.timer ? ' on' : '') + '" id="rpauto">' + (rp.timer ? 'Pause' : 'Autoplay') + '</button>' +
       '<select id="rpspeed" title="Autoplay speed"><option value="2200">slow</option><option value="1200">normal</option><option value="500">fast</option></select></div></div>' +
       '<div><div class="card"><div class="row" style="justify-content:space-between"><h3>Move ' + rp.k + ' of ' + total + (cur ? ': ' + dot(rp.k % 2 === 1 ? 1 : 2) + ' <span class="cellname">' + esc(cur.m) + '</span>' : '') + '</h3>' +
       '<label class="row small"><input type="checkbox" id="rpguess"' + (rp.guess ? ' checked' : '') + '> Guess the next move</label></div>' +
       (rp.guess ? '<div class="fb' + (rp.fb ? ' ' + rp.fb.cls : '') + '">' + (rp.fb ? rp.fb.html : '') + (over ? ' End of game.' : ' Now predict move ' + (rp.k + 1) + ' for ' + dot(nextCol) + ' <b>' + CAP[nextCol] + '</b>: click a cell' + (g.swap && rp.k === 1 ? ' or press Swap' : '') + '.') + ' <span class="muted">Matched ' + rp.hits + ' of ' + rp.total + '.</span></div>' : '') +
       (g.swap && rp.k === 1 && rp.guess ? '<div class="row" style="margin-top:8px"><button class="btn" id="rpswap">Guess: Swap</button></div>' : '') +
-      '<div class="note" style="margin-top:10px">' + (note ? esc(note) : '<span class="muted">No comment for this move.</span>') + '</div>' +
+      '<div class="note" style="margin-top:14px">' + (note ? esc(note) : '<span class="muted">No comment for this move.</span>') + '</div>' +
       (w && over ? '<div class="status win" style="margin-top:8px">' + CAP[w] + ' has connected and wins.</div>' : '') + '</div>' +
       '<div class="card"><h3>Moves</h3><div class="moves" id="rpmoves"></div></div>' +
       '<div class="card"><h3>Games</h3><div class="list" id="rpgames"></div></div></div></div>';

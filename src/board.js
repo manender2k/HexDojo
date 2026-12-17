@@ -9,7 +9,8 @@
   /* o: {cols, rows, board, edges:{top,bottom,left,right}, numbers:{idx:n}, marks:{cell:text}, shade:{cell:colour},
         ghost:[{cell,colour}], links:[[a,b,colour]], last:idx, path:[idx], hint:idx, clickable:bool, coords:bool,
         optional (Arena additions): cls:"extra svg classes", heat:{idx:0..1}, heatColour:"red"|"blue"|"accent",
-        badges:[{cell, text, colour:1|2|"gold", cls}] or {idx: {text, cls, colour}}, arrows:[[fromCell, toCell, "red"|"blue"|"gold"|...]], fresh:idx (stone gets class "fresh" for a drop animation)} */
+        badges:[{cell, text, colour:1|2|"gold", cls}] or {idx: {text, cls, colour}}, arrows:[[fromCell, toCell, "red"|"blue"|"gold"|...]], fresh:idx (stone gets class "fresh" for a drop animation),
+        dots:[{cell, colour:1|2|"accent", kind:"dot"|"ring", cls}] (quiet suggestion markers on empty cells)} */
   function boardSVG(o) {
     var cols = o.cols, rows = o.rows, b = o.board, edges = o.edges || {};
     var cx = function (c, r) { return W / 2 + W * (c + r / 2); }, cy = function (c, r) { return S + 1.5 * S * r; };
@@ -63,6 +64,11 @@
       out += stone(cx(c, r), cy(c, r), v, lab, false, o.fresh === r * cols + c);
     }
     (o.ghost || []).forEach(function (g) { var p = at(g.cell); out += stone(p[0], p[1], g.colour, g.label, true); });
+    (o.dots || []).forEach(function (d) {
+      var p = C.parseCell(d.cell); if (!p || !vis(p.c, p.r)) return;
+      var dc = d.colour === 1 || d.colour === 2 ? NAME[d.colour] : (d.colour || 'accent'), ring = d.kind === 'ring';
+      out += '<circle class="bdot ' + (ring ? 'bring ' : '') + esc(dc) + (d.cls ? ' ' + esc(d.cls) : '') + '" cx="' + f(cx(p.c, p.r)) + '" cy="' + f(cy(p.c, p.r)) + '" r="' + f(S * (ring ? 0.5 : 0.2)) + '"/>';
+    });
     for (k in marks) { var pc = C.parseCell(k); if (!pc || !vis(pc.c, pc.r) || b[pc.r * cols + pc.c] !== 0) continue; var m = at(k); out += '<text class="mark" x="' + f(m[0]) + '" y="' + f(m[1] + 7) + '" font-size="' + (String(marks[k]).length > 2 ? 14 : 20) + '">' + esc(marks[k]) + '</text>'; }
     (o.path || []).forEach(function (i) { var x = i % cols, y = (i - x) / cols; out += '<circle class="win" cx="' + f(cx(x, y)) + '" cy="' + f(cy(x, y)) + '" r="' + f(S * 0.8) + '"/>'; });
     if (o.last !== undefined && o.last !== null && o.last >= 0) { var lx = o.last % cols, ly = (o.last - lx) / cols; out += '<circle class="last" cx="' + f(cx(lx, ly)) + '" cy="' + f(cy(lx, ly)) + '" r="' + f(S * 0.8) + '"/>'; }

@@ -8,12 +8,13 @@
   var EDGES = { top: 'red', bottom: 'red', left: 'blue', right: 'blue' };
   var NAME = [null, 'red', 'blue'], CAP = [null, 'Red', 'Blue'];
   var CLS = {
-    best: { i: '★', t: 'Best' }, excellent: { i: '!', t: 'Excellent' }, good: { i: '✓', t: 'Good' },
-    inaccuracy: { i: '?!', t: 'Inaccuracy' }, mistake: { i: '?', t: 'Mistake' }, blunder: { i: '??', t: 'Blunder' },
-    forced: { i: '□', t: 'Forced' }, swap: { i: '⇄', t: 'Swap' }
+    best: { i: '!', t: 'Best', p: 'best' }, excellent: { i: '', t: 'Excellent', p: 'excellent' }, good: { i: '', t: 'Good', p: 'good' },
+    inaccuracy: { i: '?!', t: 'Inaccuracy', p: 'inaccuracies' }, mistake: { i: '?', t: 'Mistake', p: 'mistakes' }, blunder: { i: '??', t: 'Blunder', p: 'blunders' },
+    forced: { i: '', t: 'Forced', p: 'forced' }, swap: { i: '', t: 'Swap', p: 'swap' }
   };
   var ORDER = ['best', 'excellent', 'good', 'inaccuracy', 'mistake', 'blunder', 'forced', 'swap'];
   var BAD = { inaccuracy: 1, mistake: 1, blunder: 1 };
+  var GH = 170; function gw() { return window.innerWidth < 600 ? 480 : 900; } // advantage graph viewBox width: narrower on phones so it stays tall enough
   var DEPTH = { quick: { t: 'Quick', ms: 200 }, normal: { t: 'Normal', ms: 550 }, deep: { t: 'Deep', ms: 1500 } };
 
   var esc = function (s) { return String(s).replace(/&/g, '&amp;').replace(/</g, '&lt;').replace(/>/g, '&gt;').replace(/"/g, '&quot;'); };
@@ -299,7 +300,7 @@
   function gameRow(rec, i, list) {
     var me = meOf(rec), an = getCache(rec), res = resultFor(rec);
     var opp = me ? pname(rec, 3 - me) : pname(rec, 1) + ' vs ' + pname(rec, 2);
-    var acc = an ? (me ? '<span class="rv-acc-chip">' + Math.round(an.accuracy[NAME[me]]) + '%</span>' : '<span class="rv-acc-chip">' + Math.round(an.accuracy.red) + ' / ' + Math.round(an.accuracy.blue) + '</span>') : '<span class="rv-acc-chip none">not analysed</span>';
+    var acc = an ? (me ? '<span class="rv-acc-chip" title="Your accuracy">' + Math.round(an.accuracy[NAME[me]]) + '</span>' : '<span class="rv-acc-chip" title="Accuracy, Red / Blue">' + Math.round(an.accuracy.red) + ' / ' + Math.round(an.accuracy.blue) + '</span>') : '<span class="rv-acc-chip none">not analysed</span>';
     return '<button class="rv-game" data-list="' + list + '" data-i="' + i + '">' +
       '<span class="rv-res ' + res.c + '">' + esc(res.t) + '</span>' +
       '<span class="rv-gmain"><b>' + esc(rec.title || ((me ? 'vs ' : '') + opp)) + '</b><span class="small muted">' +
@@ -309,8 +310,8 @@
     S.view = 'list'; stopAuto();
     var sv = savedGames().map(normRecord), ex = expertGames();
     S.lists = { saved: sv, expert: ex };
-    var h = '<div class="rv-listgrid"><div class="card"><div class="rv-h"><h2>Game review</h2><span class="pill">' + sv.length + ' saved</span></div>' +
-      '<p class="small muted">Pick a game to see where it was won and lost: an advantage graph, accuracy for both sides, every mistake explained and the critical moments to practise.</p>' +
+    var h = '<div class="rv-listgrid"><div><h2 class="rv-pagetitle">Game review</h2>' +
+      '<p class="muted rv-lede">Pick a game to see where it was won and lost, move by move.</p>' +
       (sv.length ? '<div class="rv-games">' + sv.map(function (g, i) { return gameRow(g, i, 'saved'); }).join('') + '</div>' :
         '<div class="rv-empty">No saved games yet. Finish a game in the Arena and it appears here, or paste moves on the right.' +
         (window.DojoViews.arena ? ' <button class="btn primary" data-a="arena">Play a game</button>' : '') + '</div>') + '</div>' +
@@ -320,7 +321,7 @@
       '<label class="row small"><input type="checkbox" id="rv-pswap"> swap rule</label><button class="btn primary" data-a="paste">Analyse</button></div>' +
       (S.pasteErr ? '<div class="fb bad">' + esc(S.pasteErr) + '</div>' : '') +
       '<p class="small muted" style="margin-bottom:0">Got a review link? Open it in this browser and it lands here directly.</p></div>' +
-      (ex.length ? '<div class="card"><h3>Expert games</h3><div class="rv-games">' + ex.map(function (g, i) { return gameRow(g, i, 'expert'); }).join('') + '</div></div>' : '') +
+      (ex.length ? '<div class="rv-expert"><h3>Expert games</h3><div class="rv-games">' + ex.map(function (g, i) { return gameRow(g, i, 'expert'); }).join('') + '</div></div>' : '') +
       '</div></div>';
     S.sec.innerHTML = h;
     S.sec.querySelectorAll('.rv-game').forEach(function (b) { b.onclick = function () { openGame(S.lists[b.getAttribute('data-list')][+b.getAttribute('data-i')]); }; });
@@ -345,26 +346,25 @@
     S.view = 'game';
     var rec = S.game, me = meOf(rec), res = resultFor(rec);
     var title = rec.title || (pname(rec, 1) + ' vs ' + pname(rec, 2));
-    S.sec.innerHTML = '<div class="card rv-top"><div class="rv-topline">' +
-      '<button class="btn" data-a="back" title="All games">← Games</button>' +
-      '<div class="rv-title"><b>' + esc(title) + '</b><span class="row small">' +
-      '<span class="pill red">' + esc(pname(rec, 1)) + (me === 1 ? ' (you)' : '') + '</span><span class="pill blue">' + esc(pname(rec, 2)) + (me === 2 ? ' (you)' : '') + '</span>' +
-      '<span class="pill">' + rec.size + 'x' + rec.size + (rec.swap ? ', swap' : '') + (rec.mode ? ', ' + esc(rec.mode) : '') + '</span>' +
-      '<span class="pill rv-res ' + res.c + '">' + esc(res.t) + (rec.result && rec.result.reason && rec.result.reason !== 'connection' ? ' (' + esc(rec.result.reason) + ')' : '') + '</span></span></div>' +
-      '<div class="rv-tools"><select id="rv-depth" title="Analysis depth">' + Object.keys(DEPTH).map(function (d) { return '<option value="' + d + '"' + (d === S.depth ? ' selected' : '') + '>' + DEPTH[d].t + '</option>'; }).join('') + '</select>' +
-      '<button class="btn" data-a="analyse">' + (S.an ? 'Re-analyse' : 'Analyse') + '</button><button class="btn" data-a="share">Share</button></div></div>' +
+    var reason = rec.result && rec.result.reason ? { connection: 'by connection', resign: 'by resignation', timeout: 'on time' }[rec.result.reason] || '' : '';
+    var meta = [dot(1) + ' ' + esc(pname(rec, 1)) + (me === 1 ? ' (you)' : '') + ' &nbsp;vs&nbsp; ' + dot(2) + ' ' + esc(pname(rec, 2)) + (me === 2 ? ' (you)' : ''),
+      rec.size + 'x' + rec.size + (rec.swap ? ', swap' : ''), '<span class="rv-res ' + res.c + '">' + esc(res.t) + (reason && res.t !== 'Unfinished' ? ' ' + reason : '') + '</span>'];
+    S.sec.innerHTML = '<div class="rv-top"><button class="btn ghost rv-back" data-a="back">&lsaquo; All games</button>' +
+      '<div class="rv-topline"><div class="rv-title"><h2>' + esc(title) + '</h2><p class="small muted">' + meta.join(' &middot; ') + '</p></div>' +
+      '<div class="rv-tools"><label class="rv-depth small muted">Depth <select id="rv-depth" title="Analysis depth">' + Object.keys(DEPTH).map(function (d) { return '<option value="' + d + '"' + (d === S.depth ? ' selected' : '') + '>' + DEPTH[d].t + '</option>'; }).join('') + '</select></label>' +
+      '<button class="btn ghost small" data-a="analyse">' + (S.an ? 'Re-analyse' : 'Analyse') + '</button><button class="btn ghost small" data-a="share">Share</button></div></div>' +
       '<div id="rv-prog"></div><div id="rv-sharebox"></div></div>' +
-      '<div class="rv-grid"><div class="rv-col rv-colmain">' +
-      '<div class="card rv-graphcard" id="rv-graphcard"><div class="rv-h"><h3>Advantage</h3><span class="small muted" id="rv-gcap"></span></div><div id="rv-graph" class="rv-graph"></div><div id="rv-tlabels" class="rv-tlabels"></div></div>' +
-      '<div class="card rv-boardcard"><div class="rv-boardrow"><div class="rv-evalbar" id="rv-evalbar" title="Winning chances"><i></i><span></span></div><div id="rv-board" class="rv-board"></div></div>' +
-      '<div class="rv-nav"><button class="btn" data-a="first" title="First (Home)">⏮</button><button class="btn" data-a="prev" title="Previous (←)">◀</button>' +
-      '<span class="rv-plyno" id="rv-plyno"></span><button class="btn" data-a="next" title="Next (→)">▶</button><button class="btn" data-a="last" title="Last (End)">⏭</button>' +
-      '<button class="btn" id="rv-auto" data-a="auto">Autoplay</button></div>' +
-      '<div class="rv-toggles small"><label><input type="checkbox" id="rv-tbest"' + (S.showBest ? ' checked' : '') + '> show best move</label><label><input type="checkbox" id="rv-tnum"' + (S.numbers ? ' checked' : '') + '> move numbers</label></div>' +
-      '<div id="rv-info" class="rv-info"></div></div></div>' +
-      '<div class="rv-col rv-colside"><div class="card rv-headcard" id="rv-head"></div>' +
-      '<div class="card rv-movescard"><div class="rv-h"><h3>Moves</h3><label class="small"><input type="checkbox" id="rv-only"' + (S.only ? ' checked' : '') + '> only ' + (me ? 'my' : '') + ' mistakes</label></div><div id="rv-moves" class="rv-moves"></div></div>' +
-      '<div class="card rv-momentscard" id="rv-moments"></div></div></div>';
+      '<section class="rv-report" id="rv-head"></section>' +
+      '<section class="rv-graphwrap" id="rv-graphcard"><div class="rv-h"><h3>Advantage</h3><span class="small muted" id="rv-gcap"></span></div><div id="rv-graph" class="rv-graph"></div><div id="rv-tlabels" class="rv-tlabels"></div></section>' +
+      '<div class="rv-grid"><div class="rv-boardcard">' +
+      '<div class="rv-boardrow"><div class="rv-evalbar" id="rv-evalbar" title="Winning chances"><i></i><span></span></div><div id="rv-board" class="rv-board"></div></div>' +
+      '<div class="rv-nav"><button class="btn" data-a="first" title="First (Home)">&laquo;</button><button class="btn" data-a="prev" title="Previous (&larr;)">&lsaquo;</button>' +
+      '<span class="rv-plyno" id="rv-plyno"></span><button class="btn" data-a="next" title="Next (&rarr;)">&rsaquo;</button><button class="btn" data-a="last" title="Last (End)">&raquo;</button>' +
+      '<button class="btn ghost" id="rv-auto" data-a="auto">Autoplay</button></div>' +
+      '<div id="rv-info" class="rv-info"></div>' +
+      '<div class="rv-toggles small"><label><input type="checkbox" id="rv-tbest"' + (S.showBest ? ' checked' : '') + '> Show better move</label><label><input type="checkbox" id="rv-tnum"' + (S.numbers ? ' checked' : '') + '> Move numbers</label></div></div>' +
+      '<div class="rv-side"><div class="rv-movescard"><div class="rv-h"><h3>Moves</h3><label class="small muted"><input type="checkbox" id="rv-only"' + (S.only ? ' checked' : '') + '> Only ' + (me ? 'my ' : '') + 'mistakes</label></div><div id="rv-moves" class="rv-moves"></div></div>' +
+      '<div class="rv-momentscard" id="rv-moments"></div></div></div>';
     var A = function (a, f) { var b = $('[data-a="' + a + '"]', S.sec); if (b) b.onclick = f; };
     A('back', function () { cancelJob(); renderList(); try { history.replaceState(null, '', '#review'); } catch (e) { /* ignore */ } });
     A('analyse', startAnalysis); A('share', doShare);
@@ -387,15 +387,15 @@
 
   function paintProgress() {
     var h = $('#rv-prog'); if (!h) return;
-    if (S.job) h.innerHTML = '<div class="rv-progrow"><span class="small"><b>Analysing</b> (' + DEPTH[S.depth].t + ', ' + (window.HexEngine ? 'engine' : 'built-in search') + ')… ' + Math.round(S.prog * 100) + '%</span>' +
-      '<div class="bar rv-bar"><i style="width:' + Math.round(S.prog * 100) + '%"></i></div><button class="btn" id="rv-cancel">Cancel</button></div>';
+    if (S.job) h.innerHTML = '<div class="rv-progrow"><span class="small muted">Analysing (' + DEPTH[S.depth].t.toLowerCase() + ')… ' + Math.round(S.prog * 100) + '%</span>' +
+      '<div class="bar rv-bar"><i style="width:' + Math.round(S.prog * 100) + '%"></i></div><button class="btn ghost small" id="rv-cancel">Cancel</button></div>';
     else h.innerHTML = S.msg ? '<div class="fb bad">' + esc(S.msg) + '</div>' : '';
     var c = $('#rv-cancel'); if (c) c.onclick = function () { cancelJob(); S.partial = null; S.msg = 'Analysis cancelled.'; renderGame(); };
   }
 
   function curEvals() { return S.an ? S.an.evals : (S.partial || []); }
   function graphSVG() {
-    var N = S.game.moves.length, ev = curEvals(), W = 600, H = 150, px = 6, an = S.an;
+    var N = S.game.moves.length, ev = curEvals(), W = gw(), H = GH, px = 6, an = S.an;
     var X = function (p) { return px + (N ? p / N : 0) * (W - 2 * px); }, Y = function (v) { return 6 + (1 - v) * (H - 12); }, f = function (x) { return x.toFixed(1); };
     var mid = Y(0.5), pts = [];
     for (var i = 0; i < ev.length && i <= N; i++) { if (ev[i] == null) break; pts.push([X(i), Y(Math.max(0, Math.min(1, ev[i])))]); }
@@ -407,7 +407,7 @@
       var area = 'M' + f(pts[0][0]) + ',' + f(mid) + ' ' + pts.map(function (p) { return 'L' + f(p[0]) + ',' + f(p[1]); }).join(' ') + ' L' + f(pts[pts.length - 1][0]) + ',' + f(mid) + ' Z';
       o += '<path class="rv-g-red" d="' + area + '" clip-path="url(#rv-ct)"/><path class="rv-g-blue" d="' + area + '" clip-path="url(#rv-cb)"/>';
       o += '<line class="rv-g-mid" x1="0" x2="' + W + '" y1="' + f(mid) + '" y2="' + f(mid) + '"/>';
-      if (an) ['red', 'blue'].forEach(function (s) { var t = an.turning && an.turning[s]; if (t != null && an.moves[t - 1]) t = culprit(an, s, t).ply; else t = null; if (t != null) o += '<line class="rv-g-turn ' + s + '" x1="' + f(X(t)) + '" x2="' + f(X(t)) + '" y1="0" y2="' + H + '"/><path class="rv-g-tri ' + s + '" d="M' + f(X(t) - 6) + ',0 L' + f(X(t) + 6) + ',0 L' + f(X(t)) + ',9 Z"/>'; });
+      if (an) ['red', 'blue'].forEach(function (s) { var t = an.turning && an.turning[s]; var cc = t != null && an.moves[t - 1] ? culprit(an, s, t) : null; t = cc ? cc.ply : null; if (t != null) o += '<line class="rv-g-turn ' + s + '" x1="' + f(X(t)) + '" x2="' + f(X(t)) + '" y1="0" y2="' + H + '"/><path class="rv-g-tri ' + s + '" d="M' + f(X(t) - 6) + ',0 L' + f(X(t) + 6) + ',0 L' + f(X(t)) + ',9 Z"/>'; });
       o += '<path class="rv-g-line" d="' + line + '"/>';
       if (an) an.moves.forEach(function (m) { if (BAD[m.cls] && m.cls !== 'inaccuracy' || m.cls === 'inaccuracy' && N <= 40) o += '<circle class="rv-g-m rv-k-' + m.cls + '" cx="' + f(X(m.ply)) + '" cy="' + f(Y(an.evals[m.ply])) + '" r="' + (m.cls === 'blunder' ? 5.5 : 4.5) + '"><title>' + m.ply + '. ' + esc(m.m) + ': ' + CLS[m.cls].t + '</title></circle>'; });
     } else o += '<line class="rv-g-mid" x1="0" x2="' + W + '" y1="' + f(mid) + '" y2="' + f(mid) + '"/>';
@@ -425,7 +425,8 @@
     if (an && an.turning) ['red', 'blue'].forEach(function (s) {
       var t = an.turning[s]; if (t == null || !an.moves[t - 1]) return;
       var c = culprit(an, s, t);
-      h += '<button class="rv-tlab ' + s + '" data-ply="' + c.ply + '">▼ ' + esc(sideLabel(s)) + ' started losing at move ' + c.ply + ' (' + esc(c.m) + ')</button>';
+      if (!c) { h += '<span class="rv-tlab ' + s + '">' + esc(sideLabel(s)) + ' behind from the opening</span>'; return; }
+      h +='<button class="rv-tlab ' + s + '" data-ply="' + c.ply + '">' + esc(sideLabel(s)) + ' started losing at move ' + c.ply + ' (' + esc(c.m) + ')</button>';
     });
     tl.innerHTML = h;
     tl.querySelectorAll('[data-ply]').forEach(function (b) { b.onclick = function () { stopAuto(); go(+b.getAttribute('data-ply')); }; });
@@ -434,7 +435,7 @@
   function bindGraph() {
     var g = $('#rv-graph'); if (!g) return;
     var down = false;
-    var at = function (e) { var r = g.getBoundingClientRect(), N = S.game.moves.length, x = (e.clientX - r.left) / r.width; stopAuto(); go(Math.round(Math.max(0, Math.min(1, (x * 600 - 6) / 588)) * N)); };
+    var at = function (e) { var r = g.getBoundingClientRect(), N = S.game.moves.length, x = (e.clientX - r.left) / r.width; stopAuto(); go(Math.round(Math.max(0, Math.min(1, (x * gw() - 6) / (gw() - 12))) * N)); };
     g.addEventListener('pointerdown', function (e) { down = true; try { g.setPointerCapture(e.pointerId); } catch (x) { /* ignore */ } at(e); e.preventDefault(); });
     g.addEventListener('pointermove', function (e) { if (down) at(e); });
     var up = function () { down = false; };
@@ -450,7 +451,7 @@
     if (mv && BAD[mv.cls] && pos.last) o.shade[pos.last] = mv.cls === 'inaccuracy' ? 'yellow' : 'orange';
     if (S.showBest && mv && mv.best && mv.best !== 'swap' && mv.best !== mv.m) {
       var bi = ixOf(n, mv.best);
-      if (bi >= 0 && pos.board[bi] === 0) { o.ghost.push({ cell: mv.best, colour: moverOf(k), label: '★' }); o.shade[mv.best] = 'green'; }
+      if (bi >= 0 && pos.board[bi] === 0) { o.ghost.push({ cell: mv.best, colour: moverOf(k), label: '' }); o.shade[mv.best] = 'green'; }
     }
     HexBoard.mount(host, o, null);
     var ev = curEvals()[k], bar = $('#rv-evalbar');
@@ -462,10 +463,10 @@
     }
   }
 
-  function badge(cls) { return cls && CLS[cls] ? '<span class="rv-b rv-k-' + cls + '" title="' + CLS[cls].t + '">' + CLS[cls].i + '</span>' : ''; }
-  function practiseBtns(ply, label) {
+  function badge(cls) { return cls && CLS[cls] && CLS[cls].i ? '<span class="rv-b rv-t-' + cls + '" title="' + CLS[cls].t + '">' + CLS[cls].i + '</span>' : ''; }
+  function practiseBtns(ply, label, cls) {
     if (!window.DojoViews.arena) return '';
-    return '<button class="btn primary" data-prac="' + ply + '">' + label + '</button>';
+    return '<button class="btn ' + (cls || 'small') + '" data-prac="' + ply + '">' + label + '</button>';
   }
   function bindPractise(root) {
     root.querySelectorAll('[data-prac]').forEach(function (b) { b.onclick = function (e) { e.stopPropagation(); stopAuto(); cancelJob(); S.api.show('arena', { position: S.game, ply: +b.getAttribute('data-prac') }); }; });
@@ -473,56 +474,70 @@
   function paintInfo() {
     var h = $('#rv-info'); if (!h) return;
     var rec = S.game, k = S.ply, an = S.an, ev = curEvals()[k], out = '';
-    if (k === 0) out = '<div class="rv-mvhead">Start position, ' + dot(1) + ' Red to move.</div>' + (ev != null ? '<p class="small muted">Engine: Red ' + pct(ev) + '.</p>' : '');
+    if (k === 0) out = '<div class="rv-mvhead"><span>Start position. ' + dot(1) + ' Red to move.</span></div>' + (ev != null ? '<p class="small muted">Red ' + pct(ev) + ' to win.</p>' : '');
     else {
       var mvr = moverOf(k), m = rec.moves[k - 1].m, a = an && an.moves[k - 1];
-      out = '<div class="rv-mvhead">' + badge(a && a.cls) + '<span>' + k + '. ' + dot(mvr) + ' ' + esc(pname(rec, mvr)) + ' played ' + cn(m) + '</span>' +
-        (a ? '<span class="rv-cls rv-t-' + a.cls + '">' + CLS[a.cls].t + (a.loss >= 0.02 ? ' −' + Math.round(a.loss * 100) + '%' : '') + '</span>' : '') + '</div>';
+      out = '<div class="rv-mvhead"><span>' + k + '. ' + dot(mvr) + ' ' + esc(pname(rec, mvr)) + ' played ' + cn(m) + badge(a && a.cls) + '</span>' +
+        (a ? '<span class="rv-cls rv-t-' + a.cls + '">' + CLS[a.cls].t + (a.loss >= 0.02 ? ', −' + Math.round(a.loss * 100) + '%' : '') + '</span>' : '') + '</div>';
       if (a) {
         out += '<p class="rv-why">' + esc(a.why || '') + '</p>';
-        if (a.best && a.best !== a.m && a.cls !== 'swap' && a.cls !== 'forced') out += '<div class="rv-bestline">★ Best was ' + cn(a.best) + (a.bestWinrate != null ? ' <span class="muted small">(' + pct(a.bestWinrate) + ' for ' + CAP[mvr] + ' vs ' + pct(a.playedWinrate != null ? a.playedWinrate : 0) + ')</span>' : '') + (a.bestWhy ? ': ' + esc(a.bestWhy) : '') + '</div>';
+        if (a.best && a.best !== a.m && a.cls !== 'swap' && a.cls !== 'forced') out += '<p class="rv-bestline">Better was ' + cn(a.best) + (a.bestWinrate != null ? ' <span class="muted small">(' + pct(a.bestWinrate) + ' for ' + CAP[mvr] + ' instead of ' + pct(a.playedWinrate != null ? a.playedWinrate : 0) + ')</span>' : '') + (a.bestWhy ? '. ' + esc(a.bestWhy) : '') + '</p>';
         if (a.alts && a.alts.length > 1) out += '<p class="small muted">Engine candidates: ' + a.alts.map(function (x) { return esc(x.cell) + ' ' + pct(x.winrate); }).join(', ') + '</p>';
       } else if (S.job) out += '<p class="small muted">Analysing…</p>';
     }
     var over = C.winner(C.positionAt(rec, k).board, rec.size);
-    out += '<div class="row rv-pracrow">' + (k > 0 && an && an.moves[k - 1] && BAD[an.moves[k - 1].cls] ? practiseBtns(k - 1, 'Retry this move vs bot') : '') + (!over ? practiseBtns(k, 'Practise from here') : '') + '</div>';
+    var retry = k > 0 && an && an.moves[k - 1] && BAD[an.moves[k - 1].cls];
+    out += '<div class="row rv-pracrow">' + (retry ? practiseBtns(k - 1, 'Retry this move') : '') + (!over ? practiseBtns(k, 'Practise from here', retry ? 'ghost small' : 'small') : '') + '</div>';
     h.innerHTML = out; bindPractise(h);
   }
 
   function paintHead() {
     var h = $('#rv-head'); if (!h) return;
     var rec = S.game, an = S.an, me = meOf(rec);
-    if (!an) { h.innerHTML = '<h3>Game report</h3><p class="muted">' + (S.job ? 'The engine is replaying every move. The report appears when it finishes; you can browse the game meanwhile.' : 'Not analysed yet.') + '</p>' + (S.job ? '' : '<button class="btn primary" data-a="analyse2">Analyse this game</button>'); var b = $('[data-a="analyse2"]', h); if (b) b.onclick = startAnalysis; return; }
-    var acc = function (c) { var s = NAME[c]; return '<div class="rv-accbox ' + s + (me === c ? ' me' : '') + '"><span class="rv-accn">' + an.accuracy[s].toFixed(1) + '</span><span class="small">' + dot(c) + ' ' + esc(pname(rec, c)) + (me === c ? ' (you)' : '') + '</span><span class="small muted">accuracy</span></div>'; };
-    var tbl = '<table class="rv-counts"><tr><th></th><th>' + dot(1) + '</th><th>' + dot(2) + '</th></tr>' + ORDER.map(function (c) {
-      var r = (an.counts.red || {})[c] || 0, b = (an.counts.blue || {})[c] || 0; if (!r && !b && (c === 'forced' || c === 'swap')) return '';
-      return '<tr class="rv-t-' + c + '"><td>' + badge(c) + ' ' + CLS[c].t + '</td><td>' + r + '</td><td>' + b + '</td></tr>';
-    }).join('') + '</table>';
-    h.innerHTML = '<div class="rv-h"><h3>Game report</h3><span class="small muted">' + DEPTH[an.depth || 'normal'].t + ' · ' + esc(an.engine === 'fallback' ? 'built-in search' : 'engine') + '</span></div>' +
-      '<div class="rv-accrow">' + acc(1) + acc(2) + '</div>' + verdict(rec, an, me) + tbl + '<p class="small rv-summary">' + esc(an.summary) + '</p>';
+    if (!an) { h.innerHTML = '<p class="rv-lead muted">' + (S.job ? 'The engine is replaying every move. The report appears here when it finishes; you can browse the game meanwhile.' : 'This game has not been analysed yet.') + '</p>' + (S.job ? '' : '<button class="btn primary" data-a="analyse2">Analyse this game</button>'); var b = $('[data-a="analyse2"]', h); if (b) b.onclick = startAnalysis; return; }
+    var acc = function (c) { var sd = NAME[c], nm2 = pname(rec, c); return '<div class="rv-accbox ' + sd + (me === c ? ' me' : '') + '"><span class="rv-accn">' + an.accuracy[sd].toFixed(1) + '</span><span class="small muted">' + dot(c) + ' ' + esc(me === c ? 'Your' : nm2 + (/s$/i.test(nm2) ? '’' : '’s')) + ' accuracy</span></div>'; };
+    var line = function (c) {
+      var cnt = an.counts[NAME[c]] || {}, parts = ['inaccuracy', 'mistake', 'blunder'].map(function (k) { var v = cnt[k] || 0; return '<span class="' + (v ? 'rv-t-' + k : 'muted') + '">' + v + ' ' + (v === 1 ? CLS[k].t.toLowerCase() : CLS[k].p) + '</span>'; });
+      return '<span>' + dot(c) + ' ' + parts.join(', ') + '</span>';
+    };
+    h.innerHTML = verdict(rec, an, me) + '<div class="rv-accrow">' + acc(1) + acc(2) + '</div>' +
+      '<p class="rv-countline small">' + line(1) + line(2) + '</p>';
     bindPractise(h);
-    h.querySelectorAll('[data-ply]').forEach(function (b) { b.onclick = function () { stopAuto(); go(+b.getAttribute('data-ply')); }; });
+    h.querySelectorAll('[data-ply]').forEach(function (b) { b.onclick = function () { stopAuto(); go(+b.getAttribute('data-ply')); var bc = $('.rv-boardcard'); if (bc) bc.scrollIntoView({ behavior: 'smooth', block: 'start' }); }; });
   }
   function culprit(an, side, t) {
-    var best = null, tm = an.moves[t - 1];
-    if (tm && tm.by === side && tm.loss >= 0.05) return tm;
-    an.moves.forEach(function (m) { if (m.by === side && m.ply <= t && m.ply >= t - 4 && (!best || m.loss > best.loss)) best = m; });
-    return best && best.loss >= 0.04 ? best : an.moves[t - 1];
+    /* Only ever blame the side's own moves: its worst move shortly before the turning point,
+       else its last move before it; null when it had not moved yet (behind from the opening). */
+    var best = null, last = null, tm = an.moves[t - 1];
+    if (tm && tm.by === side && tm.m !== 'swap' && tm.loss >= 0.05) return tm;
+    an.moves.forEach(function (m) {
+      if (m.by !== side || m.m === 'swap' || m.ply > t) return;
+      last = m;
+      if (m.ply >= t - 4 && (!best || m.loss > best.loss)) best = m;
+    });
+    return best && best.loss >= 0.04 ? best : last;
   }
   function verdict(rec, an, me) {
     var w = rec.result && rec.result.winner, loser = w ? (w === 'red' ? 'blue' : 'red') : (an.evals[an.evals.length - 1] >= 0.5 ? 'blue' : 'red');
-    var focus = me ? NAME[me] : loser, t = an.turning && an.turning[focus], who = me ? 'You' : pname(rec, focus === 'red' ? 1 : 2), s;
+    var focus = me ? NAME[me] : loser, t = an.turning && an.turning[focus], who = me ? 'You' : pname(rec, focus === 'red' ? 1 : 2), s, sub = '', jump = null;
     if (t != null) {
-      var c = culprit(an, focus, t);
-      s = '<b>' + who + ' started losing at move ' + c.ply + ' (' + cn(c.m) + ').</b> ';
-      if (c.by === focus && c.best && c.best !== c.m) s += 'Better was ' + cn(c.best) + ': ' + esc(c.bestWhy || '') + ' ';
-      else if (c.by !== focus) s += 'The opponent found a strong move there; look at the moves before it. ';
-      return '<div class="fb bad rv-verdict">' + s + '<div class="row" style="margin-top:6px"><button class="btn" data-ply="' + c.ply + '">Show me</button>' + practiseBtns(c.ply - 1, 'Practise this moment') + '</div></div>';
+      var c = culprit(an, focus, t); jump = c;
+      if (!c) {
+        s = who + (me ? ' were' : ' was') + ' behind from the opening.';
+        sub = rec.swap ? 'Red\'s first move was strong enough that swapping it would have been the better choice.' : 'Without the swap rule the first player has a big edge; try a game with swap on.';
+      } else {
+        s = who + ' started losing at move ' + c.ply + ' (' + cn(c.m) + ').';
+        if (c.best && c.best !== c.m && c.loss >= 0.02) sub = 'Better was ' + cn(c.best) + (c.bestWhy ? ': ' + esc(lcFirst(stripCell(c.bestWhy, c.best))) : '.');
+        else sub = 'No single slip here: the opponent played well around this point.';
+      }
+    } else {
+      var b = biggest(an, focus);
+      if (b && b.loss < 0.05) b = null; jump = b;
+      if (me && w === NAME[me]) { s = 'You won and never fell behind for good.'; sub = b ? 'Your biggest slip was move ' + b.ply + ' (' + cn(b.m) + '); ' + cn(b.best) + ' was stronger.' : 'A clean game.'; }
+      else { s = 'No single move decided this game.'; sub = b ? 'The largest slip was move ' + b.ply + ' (' + cn(b.m) + ' by ' + esc(CAP[b.by === 'red' ? 1 : 2]) + ').' : ''; }
     }
-    var b = biggest(an, focus);
-    if (me && w === NAME[me]) s = '<b>You won and never fell behind for good.</b> ' + (b && b.loss >= 0.05 ? 'Your biggest slip was move ' + b.ply + ' (' + cn(b.m) + '); ' + cn(b.best) + ' was stronger.' : 'Clean game.');
-    else s = '<b>No decisive turning point.</b> ' + (b && b.loss >= 0.05 ? 'The largest slip was move ' + b.ply + ' (' + cn(b.m) + ' by ' + esc(CAP[b.by === 'red' ? 1 : 2]) + ').' : '');
-    return '<div class="fb good rv-verdict">' + s + (b && b.loss >= 0.05 ? '<div class="row" style="margin-top:6px"><button class="btn" data-ply="' + b.ply + '">Show me</button></div>' : '') + '</div>';
+    var links = jump ? '<button class="btn ghost small" data-ply="' + jump.ply + '">Show on board</button>' + (t != null ? practiseBtns(jump.ply - 1, 'Practise this moment', 'ghost small') : '') : '';
+    return '<p class="rv-lead">' + s + (sub ? ' <span class="rv-sub">' + sub + '</span>' : '') + '</p>' + (links ? '<div class="row tight rv-vrow">' + links + '</div>' : '');
   }
 
   function paintMoves() {
@@ -554,21 +569,16 @@
 
   function paintMoments() {
     var h = $('#rv-moments'); if (!h) return;
-    var rec = S.game, an = S.an, n = rec.size;
-    if (!an) { h.innerHTML = '<h3>Key moments</h3><p class="small muted">Appear after analysis.</p>'; return; }
+    var an = S.an;
+    if (!an) { h.innerHTML = ''; return; }
     var km = keyMoments(an);
     if (!km.length) { h.innerHTML = '<h3>Key moments</h3><p class="small muted">No big swings in this game.</p>'; return; }
-    h.innerHTML = '<h3>Key moments</h3><div class="rv-moments">' + km.map(function (m) {
-      var pos = C.positionAt(rec, m.ply - 1), mv = moverOf(m.ply), gh = [];
-      if (m.m !== 'swap') gh.push({ cell: m.m, colour: mv, label: '?' });
-      if (m.best && m.best !== 'swap' && m.best !== m.m) gh.push({ cell: m.best, colour: mv, label: '★' });
-      var sh = {}; if (m.best && m.best !== 'swap') sh[m.best] = 'green'; if (m.m !== 'swap') sh[m.m] = 'orange';
-      var svg = HexBoard.svg({ cols: n, rows: n, board: pos.board, edges: EDGES, ghost: gh, shade: sh, coords: false, scale: 0.7, last: pos.last ? ixOf(n, pos.last) : null });
-      return '<div class="rv-moment rv-t-' + m.cls + '" data-ply="' + m.ply + '" tabindex="0"><div class="rv-mini">' + svg + '</div><div class="rv-mtext">' +
-        '<b>' + badge(m.cls) + ' Move ' + m.ply + ' by ' + esc(sideLabel(m.by)) + ': ' + CLS[m.cls].t.toLowerCase() + ', lost ' + Math.round(m.loss * 100) + '%.</b>' +
-        '<span class="small">Played ' + cn(m.m) + (m.best && m.best !== m.m ? '; best was ' + cn(m.best) + (m.bestWhy ? ' because ' + esc(lcFirst(stripCell(m.bestWhy, m.best))) : '') : '') + '</span>' +
-        '<span class="row">' + practiseBtns(m.ply - 1, 'Practise') + '</span></div></div>';
-    }).join('') + '</div>';
+    h.innerHTML = '<h3>Key moments</h3><ol class="rv-moments">' + km.map(function (m) {
+      return '<li class="rv-moment" data-ply="' + m.ply + '" tabindex="0" role="button">' +
+        '<span class="rv-mply">' + m.ply + '.</span><span class="rv-mtext"><span>' + dot(moverOf(m.ply)) + ' ' + cn(m.m) + badge(m.cls) + ' <span class="muted">' + esc(sideLabel(m.by)) + ', −' + Math.round(m.loss * 100) + '%</span></span>' +
+        (m.best && m.best !== m.m ? '<span class="small muted">Better: ' + cn(m.best) + (m.bestWhy ? ', ' + esc(lcFirst(stripCell(m.bestWhy, m.best))) : '') + '</span>' : '') + '</span>' +
+        practiseBtns(m.ply - 1, 'Practise', 'ghost small') + '</li>';
+    }).join('') + '</ol>';
     h.querySelectorAll('.rv-moment').forEach(function (b) {
       var j = function () { stopAuto(); go(+b.getAttribute('data-ply')); var bc = $('.rv-boardcard'); if (bc && window.innerWidth < 860) bc.scrollIntoView({ behavior: 'smooth', block: 'start' }); };
       b.onclick = j; b.onkeydown = function (e) { if (e.key === 'Enter') j(); };

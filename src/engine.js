@@ -465,41 +465,46 @@ var HexEngineCore = (function () {
 
   function pct(p) { return Math.round(p * 100) + '%'; }
   /* short sentence from tags (P = mover, wr = mover's win chance or null) */
+  /* Sentences read like a coach talking: short, specific, no parentheses, no numbers (the UI shows the win chance).
+     Second person (third = false) is a verb phrase about the move itself ("Bridges to d4 and reaches the top edge.");
+     third person names the player ("Red bridges to d4 and reaches the top edge.") and never says "you"/"your". */
   function whyText(n, P, idx, tg, wr, third) {
-    var t = tg.tags, info = tg.info, opp = COL[3 - P], parts = [], yr = third ? 'its' : 'your';
+    var t = tg.tags, info = tg.info, opp = COL[3 - P], parts = [], own = third ? 'its' : 'your', alt = idx % 2;
     var has = function (x) { return t.indexOf(x) >= 0; };
-    if (has('win')) return 'Completes the chain: ' + COL[P] + ' wins on the spot.';
-    if (has('stop-win')) parts.push('stops ' + opp + ' from connecting next move');
-    if (has('save-bridge')) parts.push('repairs ' + yr + ' bridge after ' + opp + "'s intrusion");
-    if (has('forcing')) parts.push('threatens to connect, so ' + opp + ' must answer');
-    if (has('escape')) parts.push('escapes the ladder with an edge template');
-    else if (has('edge-template')) parts.push('links safely to the ' + info.edge + ' edge (edge template)');
-    if (has('bridge') && info.bridgeTo >= 0) parts.push('bridges to ' + yr + ' stone on ' + cn(n, info.bridgeTo));
-    if (has('ladder') && parts.length < 2) parts.push('keeps the ladder going along the edge');
-    if (has('weakest-link') && parts.length < 2) parts.push(info.weakOpp ? 'hits ' + opp + "'s weakest link" : 'shores up ' + yr + ' weakest link');
-    if (has('intrusion') && parts.length < 2) parts.push('pokes into ' + opp + "'s bridge for tempo");
-    if (has('distant-block') && parts.length < 2) parts.push('blocks ' + opp + ' from a distance');
-    else if (has('block') && parts.length < 2) parts.push('blocks ' + opp + "'s shortest route");
-    if (has('centre') && parts.length < 2) parts.push('takes the flexible centre');
-    if (has('short-diagonal') && parts.length < 2) parts.push('sits on the strong short diagonal');
-    if (!parts.length) parts.push(info.ownGain > 0 ? 'shortens ' + yr + ' route to the edges' : 'keeps options open');
-    var s = parts.slice(0, 2).join(' and ');
-    s = third ? COL[P] + ' ' + s : s.charAt(0).toUpperCase() + s.slice(1);
-    if (info.afterNeed < INF && info.oppNeedAfter < INF) s += ' (race: ' + (third ? COL[P] + ' needs ' : 'you need ') + info.afterNeed + ', ' + opp + ' ' + info.oppNeedAfter + ')';
-    if (wr != null) s += (third ? '; ' + COL[P] + "'s" : '; your') + ' win chance ' + pct(wr) + '.'; else s += '.';
-    return s;
+    var add = function (s) { if (parts.length < 2) parts.push(s); };
+    if (has('win')) return third ? COL[P] + ' completes the chain and wins.' : 'Completes the chain and wins.';
+    if (has('stop-win')) add(alt ? 'stops ' + opp + ' connecting next move' : 'shuts the door before ' + opp + ' connects');
+    if (has('save-bridge')) add('answers the intrusion and keeps the bridge');
+    if (has('forcing')) add('threatens to connect, so ' + opp + ' has to answer');
+    if (has('escape')) add('escapes the ladder through an edge template');
+    if (has('bridge') && info.bridgeTo >= 0) add('bridges to ' + cn(n, info.bridgeTo));
+    if (has('edge-template') && !has('escape')) add(parts.length ? 'reaches the ' + info.edge + ' edge' : 'links safely to the ' + info.edge + ' edge');
+    if (has('ladder')) add('keeps the ladder moving along the edge');
+    if (has('weakest-link')) add(info.weakOpp ? 'hits ' + opp + "'s weakest point" : 'shores up ' + own + ' weakest point');
+    if (has('intrusion')) add('pokes into ' + opp + "'s bridge to gain a move");
+    if (has('distant-block')) add(alt ? 'blocks ' + opp + "'s shortest path from a distance" : 'gets in ' + opp + "'s way early, with room to spare");
+    else if (has('block')) add(alt ? 'stands in ' + opp + "'s way" : 'cuts across ' + opp + "'s shortest route");
+    if (has('centre')) {
+      if (!parts.length) parts.push('takes the centre and keeps ' + opp + ' from settling');
+      else add('holds the centre');
+    }
+    if (has('short-diagonal')) add('sits on the short diagonal, the strongest line on the board');
+    if (!parts.length) parts.push(info.ownGain > 0 ? 'shortens ' + own + ' path to both edges' : 'keeps options open and waits for a target');
+    var s = parts.join(' and ');
+    return (third ? COL[P] + ' ' + s : s.charAt(0).toUpperCase() + s.slice(1)) + '.';
   }
   function planText(n, P, ctx, evalMover) {
     var Q = 3 - P, me = COL[P], op = COL[Q], nm = ctx.need[P], no = ctx.need[Q], s;
     if (ctx.wins[P].length) return me + ' can connect right now at ' + cn(n, ctx.wins[P][0]) + '.';
-    if (ctx.wins[Q].length >= 2) return op + ' has two ways to connect; ' + me + ' can only delay. Look for forcing moves.';
-    if (ctx.wins[Q].length === 1) return 'Must block at ' + cn(n, ctx.wins[Q][0]) + ', or ' + op + ' connects there next move.';
+    if (ctx.wins[Q].length >= 2) return op + ' has two ways through. ' + me + ' can only delay, so look for forcing moves.';
+    if (ctx.wins[Q].length === 1) return me + ' must block at ' + cn(n, ctx.wins[Q][0]) + ', or ' + op + ' connects there next move.';
+    var race = nm < INF && no < INF;
     if (ctx.min[P] < ctx.min[Q] || (ctx.min[P] === ctx.min[Q] && evalMover >= 0.5)) {
-      s = me + ' leads the race (about ' + nm + ' stones to go vs ' + no + ' for ' + op + '). Keep it solid: link groups with bridges and edge templates';
-      s += ctx.weak[P] >= 0 ? ', and guard the weak point at ' + cn(n, ctx.weak[P]) + '.' : '.';
+      s = me + ' is ahead' + (race ? ', about ' + nm + ' stones from connecting against ' + no + ' for ' + op : '') + '. Stay solid with bridges and edge links';
+      s += ctx.weak[P] >= 0 ? ', and watch the weak point at ' + cn(n, ctx.weak[P]) + '.' : '.';
     } else {
-      s = op + ' is ahead in the race (' + no + ' stones to go vs ' + nm + ' for ' + me + '). Block ' + op + "'s route from a distance";
-      s += ctx.weak[Q] >= 0 ? ' and attack the weak link at ' + cn(n, ctx.weak[Q]) + '.' : ' and build your own threats.';
+      s = op + ' is ahead' + (race ? ', ' + no + ' stones from connecting against ' + nm : '') + '. Block from a distance';
+      s += ctx.weak[Q] >= 0 ? ' and go after the weak link at ' + cn(n, ctx.weak[Q]) + '.' : ' and build threats elsewhere.';
     }
     return s;
   }
@@ -583,7 +588,7 @@ var HexEngineCore = (function () {
     var swapOK = a.swapAvailable && P === 2 && stonesOn(b) === 1;
     var withSwap = function (best, moverWr) {
       if (!swapOK) return best;
-      var sw = { cell: 'swap', winrate: round3(1 - moverWr), visits: 0, pv: ['swap'], tags: [], why: moverWr < 0.5 ? "Swap: Red's opening stone is strong, so take it over (win chance " + pct(1 - moverWr) + ').' : "No need to swap: Red's opening stone is weak enough to play against." };
+      var sw = { cell: 'swap', winrate: round3(1 - moverWr), visits: 0, pv: ['swap'], tags: [], why: moverWr < 0.5 ? "Takes over Red's opening stone, which is too strong to leave." : "Possible, but Red's opening stone is weak enough to play against." };
       best = best.slice(); var pos = 0; while (pos < best.length && best[pos].winrate >= sw.winrate) pos++; best.splice(pos, 0, sw);
       if (best.length > multiPV) best.length = multiPV;
       return best;
@@ -641,7 +646,7 @@ var HexEngineCore = (function () {
         var c0 = mid, r0 = mid;
         if (lvl <= 2 && n > 5) { var off = [[0, 0], [1, 0], [-1, 0], [0, 1], [0, -1], [1, -1], [-1, 1]][(Math.random() * 7) | 0]; c0 += off[0]; r0 += off[1]; }
         var ci = r0 * n + c0;
-        return { cell: cn(n, ci), evalRed: 0.6, why: 'Opens in the centre: the most flexible point, close to both edges.' };
+        return { cell: cn(n, ci), evalRed: 0.6, why: 'Opens in the centre, the most flexible point on the board.' };
       }
       // with swap: choose a fair-ish edge opening by short searches (value closest to 50%)
       var cands = [], rows = [1, 2, Math.floor(n / 2), n - 3, n - 2];
@@ -656,7 +661,7 @@ var HexEngineCore = (function () {
       }
       scored.sort(function (x, y) { return x.d - y.d; });
       var choice = scored[Math.random() < 0.6 ? 0 : Math.min(1, scored.length - 1)];
-      return { cell: cn(n, choice.idx), evalRed: round3(choice.evalRed), why: 'An edge opening that is close to fair, so swapping it does not help Blue much.' };
+      return { cell: cn(n, choice.idx), evalRed: round3(choice.evalRed), why: 'A quiet edge opening, close to fair, so a swap gains Blue little.' };
     }
     var res = await searchPos(b, n, P, budget, ctl);
     var ctx = res.ctx;
@@ -721,13 +726,13 @@ var HexEngineCore = (function () {
       else if (bestE && ctxB) bestWhy = whyText(n, P, bestE.idx, tagsFor(bb, n, P, bestE.idx, ctxB), bestE.wr, true);
       var why;
       var reply = after.ranked && after.ranked[0] ? cn(n, after.ranked[0].idx) : null;
-      if (cls === 'swap') why = loss >= 0.1 ? 'Swapping here gave up ' + pct(loss) + ' of win chance: the opening stone was not strong enough.' : "Swapped Red's opening stone.";
+      if (cls === 'swap') why = loss >= 0.1 ? 'The swap gave away about ' + pct(loss) + ': the opening stone was not strong enough to take.' : "Swapped Red's opening stone.";
       else if (cls === 'forced') why = 'Forced: the only way to stop ' + COL[3 - P] + ' connecting at ' + mvS + '.';
-      else if (cls === 'best' || cls === 'excellent') why = (cls === 'best' ? 'Top engine choice. ' : 'Excellent. ') + (tgP ? whyText(n, P, playedIdx, tgP, null, true) : '');
-      else if (cls === 'good') why = 'Good move. ' + (tgP ? whyText(n, P, playedIdx, tgP, null, true) : '') + (bestCell ? ' ' + bestCell + ' was slightly better.' : '');
+      else if (cls === 'best' || cls === 'excellent') why = (cls === 'best' ? 'The engine agrees. ' : 'As good as the top choice. ') + (tgP ? whyText(n, P, playedIdx, tgP, null, true) : '');
+      else if (cls === 'good') why = (tgP ? whyText(n, P, playedIdx, tgP, null, true) : 'A sound move.') + (bestCell ? ' ' + bestCell + ' was a touch better.' : '');
       else {
-        why = (cls === 'inaccuracy' ? 'Inaccuracy' : cls === 'mistake' ? 'Mistake' : 'Blunder') + ': ' + COL[P] + ' drops ' + pct(loss) + ' win chance (' + pct(mvBefore) + ' -> ' + pct(mvAfter) + ').';
-        if (reply && !after.terminal) why += ' ' + COL[3 - P] + ' can answer ' + reply + '.';
+        why = COL[P] + "'s chances fall from " + pct(mvBefore) + ' to ' + pct(mvAfter) + '.';
+        if (reply && !after.terminal) why += ' ' + COL[3 - P] + ' answers at ' + reply + '.';
         if (bestCell) why += ' Better was ' + bestCell + '.';
       }
       out.push({ ply: i, m: mvS, by: by, evalBefore: round3(before.evalRed), evalAfter: round3(after.evalRed), best: bestCell,
@@ -750,11 +755,12 @@ var HexEngineCore = (function () {
   function summarize(game, evals, mv, turning, acc) {
     var last = evals[evals.length - 1], w = game.result && game.result.winner ? game.result.winner : (last >= 0.5 ? 'red' : 'blue');
     var W = w === 'red' ? 'Red' : 'Blue', Lz = w === 'red' ? 'Blue' : 'Red', lk = w === 'red' ? 'blue' : 'red';
-    var s = W + (game.result ? ' won' : ' is ahead') + ' (accuracy Red ' + (acc.red == null ? '-' : acc.red) + ', Blue ' + (acc.blue == null ? '-' : acc.blue) + ').';
+    var s = W + (game.result ? ' won.' : ' is ahead.');
+    if (acc.red != null || acc.blue != null) s += ' Accuracy: Red ' + (acc.red == null ? '-' : acc.red) + ', Blue ' + (acc.blue == null ? '-' : acc.blue) + '.';
     var t = turning[lk];
-    if (t) { var m = mv[t - 1]; s += ' ' + Lz + "'s game turned at move " + t + ' (' + m.m + (m.by === lk ? ', ' + m.cls : ', a strong move by ' + W) + ').'; }
+    if (t) { var m = mv[t - 1]; s += ' ' + Lz + "'s game turned at move " + t + ', ' + m.m + (m.by === lk ? ', ' + (m.cls === 'inaccuracy' ? 'an ' : 'a ') + m.cls : ', a strong move by ' + W) + '.'; }
     var worst = null; mv.forEach(function (x) { if (!worst || x.loss > worst.loss) worst = x; });
-    if (worst && worst.loss >= 0.1) s += ' Biggest swing: move ' + worst.ply + ' ' + worst.m + ' by ' + (worst.by === 'red' ? 'Red' : 'Blue') + ' (-' + pct(worst.loss) + (worst.best ? '; ' + worst.best + ' was better' : '') + ').';
+    if (worst && worst.loss >= 0.1) s += ' The biggest swing was move ' + worst.ply + ', ' + worst.m + ' by ' + (worst.by === 'red' ? 'Red' : 'Blue') + ', which cost ' + pct(worst.loss) + (worst.best ? '; ' + worst.best + ' was better' : '') + '.';
     else s += ' No big blunders: a clean game.';
     return s;
   }

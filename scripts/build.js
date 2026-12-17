@@ -19,7 +19,8 @@ const MODULES = ['core.js', 'board.js', 'engine.js', 'net.js', 'app.js', 'arena.
 const WORKER_MODULES = ['core.js', 'engine.js'];
 const STYLES = ['style.css', 'arena.css', 'review.css'];
 // [id, label]; a tab is shown only if its module exists (or it is one of app.js's own tabs)
-const TABS = [['arena', 'Arena', 'arena.js'], ['review', 'Review', 'review.js'], ['learn', 'Learn'], ['drills', 'Drills'], ['replay', 'Replay'], ['coach', 'Coach card']];
+const TABS = [['arena', 'Arena', 'arena.js'], ['review', 'Review', 'review.js'], ['learn', 'Learn'], ['drills', 'Drills'], ['replay', 'Replay']];
+// The coach card is not a tab: it opens as a dialog from a quiet link at the right of the header (#fab).
 
 const Core = require(path.join(SRC, 'core.js'));
 const { verifyAll } = require(path.join(SRC, 'verify.js'));
@@ -65,8 +66,8 @@ function main() {
 <meta charset="utf-8">
 <meta name="viewport" content="width=device-width, initial-scale=1, viewport-fit=cover">
 <meta name="color-scheme" content="light dark">
-<meta name="theme-color" content="#f4f1ea" media="(prefers-color-scheme: light)">
-<meta name="theme-color" content="#0f1117" media="(prefers-color-scheme: dark)">
+<meta name="theme-color" content="#f5f2eb" media="(prefers-color-scheme: light)">
+<meta name="theme-color" content="#181715" media="(prefers-color-scheme: dark)">
 <meta name="apple-mobile-web-app-capable" content="yes">
 <meta name="apple-mobile-web-app-status-bar-style" content="black-translucent">
 <meta name="apple-mobile-web-app-title" content="Hex Dojo">
@@ -81,15 +82,15 @@ ${css}
 </head>
 <body>
 <header class="top"><div class="top-in">
-  <div class="brand"><svg viewBox="0 0 26 26" aria-hidden="true"><polygon points="13,1 23.4,7 23.4,19 13,25 2.6,19 2.6,7" fill="var(--red)"/><polygon points="13,7 18.2,10 18.2,16 13,19 7.8,16 7.8,10" fill="var(--blue)"/></svg><span class="brand-name">Hex <b>Dojo</b></span></div>
+  <div class="brand"><svg viewBox="0 0 26 26" aria-hidden="true"><polygon points="13,1 23.4,7 23.4,19 13,25 2.6,19 2.6,7" fill="var(--red)"/><polygon points="13,8 17.3,10.5 17.3,15.5 13,18 8.7,15.5 8.7,10.5" fill="var(--blue)"/></svg><span class="brand-name">Hex Dojo</span></div>
   <nav class="tabs" role="tablist">${tabs.map(t => `<button role="tab" data-tab="${t[0]}" aria-selected="false">${t[1]}</button>`).join('')}</nav>
+  <button class="fab" id="fab" type="button" title="Seven questions and cheat sheet">Coach card</button>
 </div></header>
 <main>
 ${tabs.map(t => `<section class="tab" id="tab-${t[0]}" role="tabpanel"></section>`).join('\n')}
 <noscript><div class="card">Hex Dojo needs JavaScript.</div></noscript>
 </main>
-<button class="fab" id="fab" title="Seven questions and cheat sheet">Coach card</button>
-<dialog class="coach" id="coachdlg"><div class="coach-head"><b>Coach card</b><button class="btn" id="coachclose">Close</button></div><div class="coach-in" id="coachbody"></div></dialog>
+<dialog class="coach" id="coachdlg"><div class="coach-head"><b>Coach card</b><button class="btn ghost" id="coachclose">Close</button></div><div class="coach-in" id="coachbody"></div></dialog>
 <script type="text/plain" id="hex-worker-src">
 ${workerSrc}
 </script>

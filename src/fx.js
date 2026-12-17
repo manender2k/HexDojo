@@ -148,7 +148,8 @@
     var vb = st.vb, k = Math.min(r.width / vb[2], r.height / vb[3]) || 1, cr = st.cv.getBoundingClientRect(); // (cr is 0,0 unless an ancestor is transformed)
     st.map = [dpr * k, dpr * (r.left - cr.left + (r.width - vb[2] * k) / 2 - vb[0] * k), dpr * (r.top - cr.top + (r.height - vb[3] * k) / 2 - vb[1] * k)];
     // everything on the canvas is clipped to the board (plus a small margin), so nothing paints over a sidebar
-    var M = 12; st.clip = [dpr * (r.left - cr.left - M), dpr * (r.top - cr.top - M), dpr * (r.width + 2 * M), dpr * (r.height + 2 * M)]; st.dpr = dpr;
+    var MX = st.wide ? Math.max(12, r.width * 0.25) : 12, MY = st.wide ? Math.max(12, r.height * 0.25) : 12;   // a summoned dragon may fly ~25% beyond the board
+    st.clip = [dpr * (r.left - cr.left - MX), dpr * (r.top - cr.top - MY), dpr * (r.width + 2 * MX), dpr * (r.height + 2 * MY)]; st.dpr = dpr;
   }
   function clearPersist(st) {
     st.persist = null;
@@ -584,6 +585,353 @@
     if (Math.random() < (o.big ? 0.5 : 0.3)) { var ae = a + (Math.random() - 0.5) * 0.7, ve = 90 + Math.random() * 120; flame(st, { x: mouth[0], y: mouth[1], vx: Math.cos(ae) * ve, vy: Math.sin(ae) * ve, life: 1200 + Math.random() * 1200, r0: 1 + Math.random() * 1.3, kind: 'ember' }); }
   }
 
+  /* ---------- the summoned dragon (animated victory) ----------
+     Summon: the chain flares, light pillars, speed lines, a flash at the winning stone.
+     Emerge: an eastern dragon bursts out of that stone and pours out along a scripted flight path (the body
+     follows the head's trail). Roar: it rears and breathes golden energy. Settle: it dives back into the stone. */
+  var JADE = { base: [52, 178, 118], shade: [22, 104, 80], belly: [248, 224, 150], mane: [250, 198, 64], tip: [255, 128, 44], horn: [252, 240, 208], ink: [12, 30, 24] };
+  var GOLDD = { base: [248, 198, 72], shade: [190, 122, 30], belly: [255, 244, 200], mane: [255, 228, 132], tip: [255, 170, 64], horn: [255, 251, 232], ink: [70, 38, 8] };
+  function summonPalette(st, colour, gold) {
+    var P = gold ? GOLDD : JADE, win = st.col[colour] || st.col[1], k = gold ? 0 : 0.16, o = {};
+    for (var key in P) o[key] = P[key];
+    o.base = mix(P.base, win, k); o.shade = mix(P.shade, win, k * 0.8);
+    o.aura = gold ? [255, 214, 110] : mix([110, 255, 190], win, 0.22); o.dark = st.col.dark; o.gold = gold;
+    return o;
+  }
+  // head (local units: x forward from the neck, negative y = top of the head)
+  var HX = {
+    skull: 'M-4,8 C-8,0 -6,-9 2,-11 C8,-13 13,-12 17,-9.5 C21,-8.5 27,-8 32,-7 C36,-6.4 39.5,-4.8 39.5,-2.2 C39.5,0 37.5,1.2 35,1.2 L14,2.6 C9,3.6 5,6 2,8 C0,9.6 -2,9.6 -4,8 Z',
+    shadow: 'M-4,8 C-6.5,4 -6.5,1 -4.5,-1.5 C4,1.5 16,0.6 35,1.2 L14,2.6 C9,3.6 5,6 2,8 C0,9.6 -2,9.6 -4,8 Z',
+    jaw: 'M3,4 C10,3.4 21,3 32,3.2 C34.2,3.3 34.6,5.2 33,6 C25,8.4 16,10.4 9,10.4 C4.5,10.4 2.4,8 3,4 Z',
+    fangU: 'M33.5,1.1 L32.4,5.6 L30.8,1.3 Z M26,1.6 L25.3,4.2 L24.2,1.7 Z M19.5,2.1 L18.6,5.8 L17.2,2.3 Z',
+    fangL: 'M30.6,3.4 L29.8,-0.6 L28.4,3.5 Z M23,3.7 L22.5,1.2 L21.4,3.8 Z M15.6,4 L15.2,0.6 L13.8,4.1 Z',
+    brow: 'M7.5,-9.2 C12,-14 18.5,-12.6 24,-8 L22.8,-6.8 C18,-9.4 13,-10 7.5,-9.2 Z',
+    eye: 'M11.8,-6 Q16.5,-9.4 21.6,-7 Q17,-4.4 11.8,-6 Z',
+    mane: 'M0,-9 Q-10,-18 -22,-14 Q-13,-11.5 -9,-6.5 Q-20,-6.5 -26,-0.5 Q-15,-1 -8,1.5 Q-16,5 -20,13 Q-9,8.5 -3,7.5 Z',
+    cheek: 'M3,5 Q-3,10 -10,11.5 Q-3,7 -1,3 Z',
+    beard: 'M7,10 Q3,17 -7,23 Q1,16 2,10.6 Z M14,10 Q12,17 4,23 Q10.5,15.5 10,10.2 Z',
+    ridge: 'M3,-10.2 C10,-12.2 16,-10.8 20,-8.9 C26,-7.8 32,-7.2 36.5,-5.6',
+    nostril: 'M34.2,-4.8 q2,-1.8 3.8,0.3'
+  };
+  var ANTLER = [[[6, -11], [0, -17], [-8, -22], [-18, -25]], [[-1, -16], [1, -24], [4, -29]], [[-8, -22], [-8, -30], [-5, -35]]];
+  var ANTLER2 = [[[2, -10], [-5, -14], [-13, -17], [-22, -18]], [[-6, -14.5], [-6, -22]], [[-13, -17], [-15, -25]]];
+  var HXP = {};
+  function hx(k) { if (!HXP[k] && window.Path2D) HXP[k] = new Path2D(HX[k]); return HXP[k]; }
+  function antler(ctx, A, fill, ink, w) {
+    [[ink, w + 1.6], [fill, w]].forEach(function (pass) {
+      ctx.strokeStyle = css(pass[0]); ctx.lineWidth = pass[1];
+      A.forEach(function (br, k) { ctx.lineWidth = k ? pass[1] * 0.75 : pass[1]; ctx.beginPath(); polyline(ctx, br); ctx.stroke(); });
+    });
+  }
+  // h: { x, y, a, sc, B, jaw }
+  function paintDragonHead(ctx, h, pal, e) {
+    ctx.save();
+    ctx.translate(h.x, h.y); ctx.rotate(h.a); ctx.scale(h.sc, h.sc * h.B);
+    ctx.lineJoin = 'round'; ctx.lineCap = 'round';
+    var ink = css(pal.ink), jw = h.jaw || 0;
+    antler(ctx, ANTLER2, mix(pal.horn, pal.shade, 0.35), pal.ink, 2.2);
+    ctx.fillStyle = css(pal.mane); ctx.strokeStyle = ink; ctx.lineWidth = 1.1; ctx.fill(hx('mane')); ctx.stroke(hx('mane'));
+    // mouth, lower jaw (hinged at 4,4), beard
+    if (jw > 0.03) {
+      var jt = [4 + Math.cos(jw) * 29, 4 + Math.sin(jw) * 29];
+      ctx.fillStyle = 'rgb(96,16,10)'; ctx.beginPath(); ctx.moveTo(4, 3.5); ctx.lineTo(36, 1); ctx.lineTo(jt[0], jt[1] + 1); ctx.closePath(); ctx.fill();
+      ctx.fillStyle = 'rgba(255,170,60,.55)'; ctx.beginPath(); ctx.moveTo(10, 3.4); ctx.lineTo(32, 1.6); ctx.lineTo(jt[0] - 4, jt[1] - 1); ctx.closePath(); ctx.fill();
+    }
+    ctx.save(); ctx.translate(4, 4); ctx.rotate(jw); ctx.translate(-4, -4);
+    ctx.fillStyle = '#fffaf0'; ctx.fill(hx('fangL')); ctx.strokeStyle = ink; ctx.lineWidth = 0.6; ctx.stroke(hx('fangL'));
+    ctx.fillStyle = css(pal.belly); ctx.fill(hx('jaw')); ctx.lineWidth = 1.1; ctx.stroke(hx('jaw'));
+    ctx.fillStyle = css(pal.mane); ctx.fill(hx('beard')); ctx.lineWidth = 0.9; ctx.stroke(hx('beard'));
+    ctx.restore();
+    ctx.fillStyle = '#fffaf0'; ctx.fill(hx('fangU')); ctx.strokeStyle = ink; ctx.lineWidth = 0.6; ctx.stroke(hx('fangU'));
+    // skull: flat base, a cel shadow, a rim light and a crisp outline
+    ctx.fillStyle = css(pal.base); ctx.fill(hx('skull'));
+    ctx.fillStyle = css(pal.shade); ctx.fill(hx('shadow'));
+    ctx.strokeStyle = css(mix(pal.base, [255, 255, 235], 0.55)); ctx.lineWidth = 1.1; ctx.stroke(hx('ridge'));
+    ctx.strokeStyle = ink; ctx.lineWidth = 1.3; ctx.stroke(hx('skull'));
+    ctx.fillStyle = css(pal.mane); ctx.fill(hx('cheek')); ctx.lineWidth = 0.9; ctx.stroke(hx('cheek'));
+    antler(ctx, ANTLER, pal.horn, pal.ink, 2.6);
+    // glowing slit eye under an angry brow
+    ctx.save(); ctx.globalCompositeOperation = 'lighter'; ctx.globalAlpha = 0.8; ctx.drawImage(sprite(pal.gold ? [255, 120, 40] : [255, 210, 70]), 8, -15, 18, 18); ctx.restore();
+    ctx.fillStyle = pal.gold ? '#ff7a2a' : '#ffe14a'; ctx.fill(hx('eye')); ctx.strokeStyle = ink; ctx.lineWidth = 0.9; ctx.stroke(hx('eye'));
+    ctx.fillStyle = '#140804'; ctx.beginPath(); ctx.ellipse(17, -6.7, 0.75, 1.9, 0.15, 0, Math.PI * 2); ctx.fill();
+    ctx.fillStyle = '#fff'; ctx.beginPath(); ctx.arc(18.6, -7.4, 0.55, 0, Math.PI * 2); ctx.fill();
+    ctx.fillStyle = ink; ctx.fill(hx('brow'));
+    ctx.lineWidth = 1; ctx.stroke(hx('nostril'));
+    ctx.restore();
+  }
+  // body width along u (0 = neck, 1 = tail tip), as a fraction of the widest point
+  function widthS(u) { return u < 0.1 ? 0.72 + 2.8 * u : 1 - 0.9 * Math.pow((u - 0.1) / 0.9, 1.6); }
+  // P: [{ x, y, tx, ty, bb, u, w }] from the neck to the tail; bb in [-1, 1] says which side the belly is
+  function paintSerpent(ctx, P, pal, e, Wd) {
+    var n = P.length, i, k, L = [], R = [], BO = [], BI = [], SO = [], SI = [], ink = css(pal.ink);
+    if (n < 2) return;
+    for (i = 0; i < n; i++) {
+      var p = P[i], nx = -p.ty, ny = p.tx, w = p.w, b = p.bb; p.nx = nx; p.ny = ny;
+      L.push([p.x + nx * w, p.y + ny * w]); R.push([p.x - nx * w, p.y - ny * w]);
+      BO.push([p.x + nx * w * b * 0.97, p.y + ny * w * b * 0.97]); BI.push([p.x + nx * w * b * 0.2, p.y + ny * w * b * 0.2]);
+      SO.push([p.x - nx * w * b * 0.97, p.y - ny * w * b * 0.97]); SI.push([p.x - nx * w * b * 0.45, p.y - ny * w * b * 0.45]);
+    }
+    ctx.lineJoin = 'round'; ctx.lineCap = 'round';
+    // flame fin along the spine (drawn first so the bases tuck under the body)
+    ctx.beginPath();
+    for (i = 2; i < n - 3; i += 3) {
+      var q = P[i], sg = q.bb >= 0 ? 1 : -1, hgt = (3 + q.w * 0.95) * Math.sqrt(Math.abs(q.bb)) * (1 + 0.18 * Math.sin(e * 0.02 + i));
+      if (hgt < 1) continue;
+      var bx = q.x - q.nx * q.w * sg * 0.8, by = q.y - q.ny * q.w * sg * 0.8, ox = -q.nx * sg, oy = -q.ny * sg;
+      var tipx = bx + ox * hgt - q.tx * hgt * 0.95, tipy = by + oy * hgt - q.ty * hgt * 0.95;
+      ctx.moveTo(bx + q.tx * 4, by + q.ty * 4);
+      ctx.quadraticCurveTo(bx + ox * hgt * 0.7 + q.tx * 1, by + oy * hgt * 0.7 + q.ty * 1, tipx, tipy);
+      ctx.quadraticCurveTo(bx + ox * hgt * 0.25 - q.tx * 2, by + oy * hgt * 0.25 - q.ty * 2, bx - q.tx * 4, by - q.ty * 4);
+      ctx.closePath();
+    }
+    ctx.fillStyle = css(pal.mane); ctx.fill(); ctx.strokeStyle = ink; ctx.lineWidth = 1; ctx.stroke();
+    // four clawed legs on the belly side (far legs darker)
+    [0.16, 0.22, 0.56, 0.62].forEach(function (u, k2) {
+      for (var j = 0; j < n && P[j].u < u; j++);
+      if (j >= n || j === 0) return;
+      var q2 = P[j], sg2 = q2.bb >= 0 ? 1 : -1, far = k2 % 2, ux = q2.nx * sg2 * 0.75 - q2.tx * 0.66, uy = q2.ny * sg2 * 0.75 - q2.ty * 0.66;
+      var sw = 0.35 * Math.sin(e * 0.012 + k2 * 1.7), c = Math.cos(sw), s = Math.sin(sw), vx = ux * c - uy * s, vy = ux * s + uy * c;
+      var l1 = Wd * 0.5, base = [q2.x + q2.nx * sg2 * q2.w * 0.4, q2.y + q2.ny * sg2 * q2.w * 0.4], knee = [base[0] + vx * l1, base[1] + vy * l1];
+      var fx = vx * 0.3 - q2.tx * 0.9, fy = vy * 0.3 - q2.ty * 0.9, fl = Math.hypot(fx, fy) || 1, foot = [knee[0] + fx / fl * Wd * 0.38, knee[1] + fy / fl * Wd * 0.38];
+      var col = far ? mix(pal.base, pal.shade, 0.6) : pal.base;
+      ctx.strokeStyle = ink; ctx.lineWidth = Wd * 0.34; ctx.beginPath(); polyline(ctx, [base, knee, foot]); ctx.stroke();
+      ctx.strokeStyle = css(col); ctx.lineWidth = Wd * 0.21; ctx.stroke();
+      var fa = Math.atan2(fy, fx);
+      for (var cl = -1; cl <= 1; cl++) {
+        var a = fa + cl * 0.55, cx2 = foot[0] + Math.cos(a) * Wd * 0.24, cy2 = foot[1] + Math.sin(a) * Wd * 0.24;
+        ctx.beginPath(); ctx.moveTo(foot[0], foot[1]); ctx.quadraticCurveTo(foot[0] + Math.cos(a - 0.4) * Wd * 0.2, foot[1] + Math.sin(a - 0.4) * Wd * 0.2, cx2, cy2);
+        ctx.strokeStyle = ink; ctx.lineWidth = 2.4; ctx.stroke(); ctx.strokeStyle = css(pal.horn); ctx.lineWidth = 1.1; ctx.stroke();
+      }
+    });
+    // body
+    ctx.beginPath(); polyline(ctx, L); polyline(ctx, R.slice().reverse(), false); ctx.closePath();
+    ctx.fillStyle = css(pal.base); ctx.fill();
+    ctx.beginPath(); polyline(ctx, SO); polyline(ctx, SI.slice().reverse(), false); ctx.closePath();
+    ctx.fillStyle = css(pal.shade); ctx.fill();
+    ctx.beginPath(); polyline(ctx, BO); polyline(ctx, BI.slice().reverse(), false); ctx.closePath();
+    ctx.fillStyle = css(pal.belly); ctx.fill();
+    ctx.beginPath();
+    for (i = 1; i < n - 1; i += 2) { ctx.moveTo(BO[i][0], BO[i][1]); ctx.lineTo(BI[i][0], BI[i][1]); }
+    ctx.strokeStyle = css(mix(pal.belly, pal.shade, 0.55)); ctx.lineWidth = 0.8; ctx.stroke();
+    // scale arcs, staggered rows, bulging toward the tail
+    ctx.beginPath();
+    for (i = 1, k = 0; i < n - 1; i += 2, k++) {
+      var p3 = P[i]; if (p3.w < 3.5) continue;
+      var an = Math.atan2(p3.ty, p3.tx) + Math.PI, r = p3.w * 0.28, sb = p3.bb;
+      for (var lat = (k % 2 ? -0.55 : -0.25); lat <= 0.1; lat += 0.3) {
+        var ccx = p3.x + p3.nx * p3.w * sb * lat, ccy = p3.y + p3.ny * p3.w * sb * lat;
+        ctx.moveTo(ccx + Math.cos(an - Math.PI / 2) * r, ccy + Math.sin(an - Math.PI / 2) * r);
+        ctx.arc(ccx, ccy, r, an - Math.PI / 2, an + Math.PI / 2);
+      }
+    }
+    ctx.strokeStyle = css(pal.ink, 0.45); ctx.lineWidth = 0.75; ctx.stroke();
+    // rim light along the back, then the outline
+    ctx.beginPath(); polyline(ctx, SI.map(function (q4, j) { return [(q4[0] + SO[j][0]) / 2, (q4[1] + SO[j][1]) / 2]; }));
+    ctx.strokeStyle = css(mix(pal.base, [255, 255, 235], 0.5), 0.7); ctx.lineWidth = 1; ctx.stroke();
+    ctx.beginPath(); polyline(ctx, L); ctx.moveTo(R[0][0], R[0][1]); polyline(ctx, R, false);
+    var t = P[n - 1];
+    if (t.u > 0.97) {   // close the tail and add a flame tuft
+      ctx.moveTo(L[n - 1][0], L[n - 1][1]); ctx.lineTo(R[n - 1][0], R[n - 1][1]);
+    }
+    ctx.strokeStyle = ink; ctx.lineWidth = 1.6; ctx.stroke();
+    if (t.u > 0.97) {
+      var tx = -t.tx, ty = -t.ty, nx2 = -ty, ny2 = tx, TL = Wd * 1.1, f = Math.sin(e * 0.02) * 2;
+      ctx.beginPath(); ctx.moveTo(t.x + nx2 * 2, t.y + ny2 * 2);
+      ctx.quadraticCurveTo(t.x + tx * TL * 0.4 + nx2 * 9, t.y + ty * TL * 0.4 + ny2 * 9, t.x + tx * TL + nx2 * (6 + f), t.y + ty * TL + ny2 * (6 + f));
+      ctx.quadraticCurveTo(t.x + tx * TL * 0.55, t.y + ty * TL * 0.55, t.x + tx * TL * 1.1 - nx2 * (3 - f), t.y + ty * TL * 1.1 - ny2 * (3 - f));
+      ctx.quadraticCurveTo(t.x + tx * TL * 0.4 - nx2 * 7, t.y + ty * TL * 0.4 - ny2 * 7, t.x - nx2 * 2, t.y - ny2 * 2);
+      ctx.closePath(); ctx.fillStyle = css(pal.mane); ctx.fill(); ctx.strokeStyle = ink; ctx.lineWidth = 1; ctx.stroke();
+    }
+  }
+  function pathAt(sp, s) {
+    var N = sp.length, lo = 0, hi = N - 1; s = clamp(s, 0, sp[N - 1].s);
+    while (hi - lo > 1) { var m = (lo + hi) >> 1; if (sp[m].s < s) lo = m; else hi = m; }
+    var a = sp[lo], b = sp[hi], f = (s - a.s) / ((b.s - a.s) || 1), tx = a.tx + (b.tx - a.tx) * f, ty = a.ty + (b.ty - a.ty) * f, l = Math.hypot(tx, ty) || 1;
+    return { x: a.x + (b.x - a.x) * f, y: a.y + (b.y - a.y) * f, tx: tx / l, ty: ty / l, bb: a.bb + (b.bb - a.bb) * f };
+  }
+  // the scripted flight (cached per board / exit point): up out of the stone, big S-coils over the board, then a dive back in
+  function flightPath(st, hc, sx) {
+    var vb = st.vb, key = [hc[0].toFixed(1), hc[1].toFixed(1), sx, vb.join(',')].join('|');
+    if (st.flight && st.flight.key === key) return st.flight;
+    var bw = vb[2], bh = vb[3], cx = vb[0] + bw / 2, by = vb[1];
+    var P = function (fx, fy) { return [cx + sx * fx * bw, by + fy * bh]; };
+    var em = [hc, [hc[0] + sx * 0.07 * bw, hc[1] - 0.34 * bh], P(0.14, -0.14), P(0.5, 0.26), P(0.1, 0.8), P(-0.5, 0.58), P(-0.34, 0.12), P(-0.28, -0.05)];
+    var e = em[em.length - 1];
+    var pts = em.concat([[e[0] + sx * 0.12 * bw, e[1] - 0.07 * bh], [hc[0] - sx * 0.08 * bw, hc[1] - 0.42 * bh], [hc[0] + sx * 0.04 * bw, hc[1] - 0.12 * bh], hc]);
+    var sp = spineOf(pts, 4), Le = 0, i;
+    for (i = 0; i < sp.length; i++) if (Math.abs(sp[i].x - e[0]) < 0.01 && Math.abs(sp[i].y - e[1]) < 0.01) Le = sp[i].s;
+    var raw = sp.map(function (p) { return clamp(p.tx * 3, -1, 1); });
+    sp.forEach(function (p, j) { var s = 0, c = 0; for (var k = -6; k <= 6; k++) { var v = raw[j + k]; if (v !== undefined) { s += v; c++; } } p.bb = s / c; });
+    return (st.flight = { key: key, sp: sp, Le: Le || sp[sp.length - 1].s * 0.7, Lf: sp[sp.length - 1].s });
+  }
+  function summon(st, o, colour, hc, path, onSettle) {
+    var gm = st.gMain, n = st.n, pal = summonPalette(st, colour, !!o.flawless), big = !!o.comeback, dark = st.col.dark;
+    st.wide = true; canvasMap(st);
+    var vb = st.vb, bw = vb[2], bh = vb[3], cen = boardCentre(st), sx = hc[0] <= cen[0] ? 1 : -1;
+    var F = flightPath(st, hc, sx), sp = F.sp, Le = F.Le, Lf = F.Lf;
+    var Lb = clamp(0.9 * bh + 0.3 * bw, 260, 620), Wd = S * 0.92, hsc = S / 30 * 1.85, HL = 30 * hsc, STEP = 5, END = 3700;
+    var endP = pathAt(sp, Le), faceS = endP.bb >= 0 ? 1 : -1;
+    var rdy = cen[1] - endP.y, rdx = Math.max(Math.abs(cen[0] - endP.x), 0.7 * Math.abs(rdy)) * faceS, roarA = Math.atan2(rdy, rdx), aEnd = Math.atan2(endP.ty, endP.tx);
+    var pillars = path.length ? path.map(function (i) { return cxy(i, n); }) : [hc];
+    var t0 = now(), hist = [], rings = [], waves = [], flashes = [], lastRing = 0, lastFire = 0, ev = {}, lines = [], k;
+    for (k = 0; k < 60; k++) lines.push({ a: Math.random() * 6.283, w: 1 + Math.random() * 3.4 });
+    var far = 0; [[vb[0], vb[1]], [vb[0] + bw, vb[1]], [vb[0], vb[1] + bh], [vb[0] + bw, vb[1] + bh]].forEach(function (q) { far = Math.max(far, Math.hypot(q[0] - hc[0], q[1] - hc[1])); });
+    path.forEach(function (i, j) { lightStone(st, gm, i, colour, { gold: true, flash: 0.8, rest: 0.55, delay: Math.min(420, j * 45) }); });
+    edgeGlow(st, gm, colour, { duration: 1600, delay: 100, peak: 0.3, rest: 0.18 });
+    function jolt(px) {   // the overlay only (the board itself does not move)
+      anim(st, st.svg, [{ transform: 'translate(0,0)' }, { transform: 'translate(' + px + 'px,' + (-px * 0.6) + 'px)', offset: 0.15 }, { transform: 'translate(' + (-px * 0.7) + 'px,' + (px * 0.4) + 'px)', offset: 0.35 },
+        { transform: 'translate(' + (px * 0.3) + 'px,0)', offset: 0.6 }, { transform: 'translate(0,0)' }], { duration: 380, easing: 'ease-out', fill: 'none' });
+    }
+    later(st, 600, function () {
+      burst(st, hc[0], hc[1], 22, { colour: pal.base, speed: 210, life: 1400, size: 2.8, gold: 0.6 });
+      ripple(st, gm, hc[0], hc[1], { colour: st.col.gold, width: 3, peak: 0.8, duration: 1000 });
+      jolt(6);
+    });
+    later(st, 2260, function () {
+      edgeGlow(st, gm, colour, { duration: 1200, peak: big ? 0.5 : 0.4, rest: 0.18, thinPeak: 1, thinRest: 0.55 });
+      path.forEach(function (i) { var c = cxy(i, n), d = Math.hypot(c[0] - hc[0], c[1] - hc[1]); later(st, d / (big ? 0.34 : 0.26), function () { lightStone(st, gm, i, colour, { gold: true, flash: 0.7, rest: 0.55 }); }); });
+    });
+    exhale(st, 2200, big ? 0.014 : 0.01);
+    later(st, 2950, onSettle);
+    function sHeadAt(e) {
+      if (e < 560) return -1;
+      if (e < 2000) return Le * (1 - Math.pow(1 - (e - 560) / 1440, 1.8));
+      if (e < 2600) return Le;
+      return Le + (Lf - Le + Lb + HL) * Math.pow(clamp((e - 2600) / 720, 0, 1), 1.6);
+    }
+    addPainter(st, function (t, ctx) {
+      var e = t - t0, i;
+      if (e > END) { st.wide = false; return false; }
+      var sh = e > 600 && e < 950 ? 5 * (1 - (e - 600) / 350) : e > 2200 && e < 2500 ? (big ? 4.5 : 2.5) * (1 - (e - 2200) / 300) : 0;
+      if (sh) ctx.translate(Math.sin(e * 0.13) * sh, Math.cos(e * 0.17) * sh * 0.7);
+      // vignette inside the board
+      var va = clamp(e / 350, 0, 1) * (1 - clamp((e - 2800) / 700, 0, 1)) * (dark ? 0.55 : 0.42);
+      if (va > 0.01) { var vg = ctx.createRadialGradient(hc[0], hc[1], S, hc[0], hc[1], far); vg.addColorStop(0, 'rgba(6,8,18,' + va * 0.2 + ')'); vg.addColorStop(1, 'rgba(6,8,18,' + va + ')'); ctx.fillStyle = vg; ctx.fillRect(vb[0], vb[1], bw, bh); }
+      ctx.save(); ctx.globalCompositeOperation = 'lighter';
+      // light pillars from the chain stones
+      pillars.forEach(function (c, j) {
+        var a = e - 60 - Math.min(400, j * 45); if (a < 0 || a > 900) return;
+        var hgt = ease.out(a / 260) * (c[1] - vb[1] + bh * 0.25), fo = clamp((a - 350) / 550, 0, 1), al = (a < 120 ? a / 120 : 1) * (1 - fo), wdt = S * 0.55 * (1 - 0.5 * fo);
+        var g = ctx.createLinearGradient(0, c[1], 0, c[1] - hgt); g.addColorStop(0, css(pal.aura, 0.7 * al)); g.addColorStop(1, css(pal.aura, 0));
+        ctx.fillStyle = g; ctx.fillRect(c[0] - wdt / 2, c[1] - hgt, wdt, hgt);
+        g = ctx.createLinearGradient(0, c[1], 0, c[1] - hgt); g.addColorStop(0, 'rgba(255,255,255,' + 0.95 * al + ')'); g.addColorStop(1, 'rgba(255,255,255,0)');
+        ctx.fillStyle = g; ctx.fillRect(c[0] - wdt * 0.14, c[1] - hgt, wdt * 0.28, hgt);
+      });
+      // anime speed lines converging on the winning stone
+      if (e > 150 && e < 760) {
+        var sf = ease.inOut((e - 150) / 450), sa = Math.min(1, (e - 150) / 120) * (1 - clamp((e - 620) / 140, 0, 1)), Rr = far * 1.25;
+        ctx.fillStyle = 'rgba(255,255,255,' + 0.6 * sa + ')'; ctx.beginPath();
+        lines.forEach(function (l) {
+          var ri = (Rr * (0.8 - 0.62 * sf) + S) * (0.8 + 0.4 * Math.random()), ca = Math.cos(l.a), sn = Math.sin(l.a), px = -sn * l.w, py = ca * l.w;
+          ctx.moveTo(hc[0] + ca * Rr + px, hc[1] + sn * Rr + py); ctx.lineTo(hc[0] + ca * ri, hc[1] + sn * ri); ctx.lineTo(hc[0] + ca * Rr - px, hc[1] + sn * Rr - py); ctx.closePath();
+        });
+        ctx.fill();
+      }
+      // the exit portal: a glow and ripple rings while the body pours out (or back in)
+      var sHead = sHeadAt(e), sN = sHead - HL, open = e > 560 && e < 3500 && (sN < Lb + 20 || sHead > Lf - 40);
+      if (open && e - lastRing > 170) { lastRing = e; rings.push(e); }
+      rings = rings.filter(function (r0) {
+        var a = (e - r0) / 650; if (a > 1) return false;
+        ctx.strokeStyle = css(st.col.gold, 0.9 * (1 - a)); ctx.lineWidth = 3 * (1 - a) + 0.5;
+        ctx.beginPath(); ctx.ellipse(hc[0], hc[1], S * (0.5 + 2.2 * a), S * (0.5 + 2.2 * a) * 0.55, 0, 0, Math.PI * 2); ctx.stroke(); return true;
+      });
+      if (open) { ctx.globalAlpha = 0.85; var pr = S * (1.7 + 0.15 * Math.sin(e * 0.03)); ctx.drawImage(sprite(pal.aura), hc[0] - pr, hc[1] - pr, 2 * pr, 2 * pr); ctx.globalAlpha = 1; }
+      ctx.restore();
+      // the dragon
+      var fade = 1 - clamp((e - 3330) / 250, 0, 1);
+      if (sHead > 0 && fade > 0) {
+        var P = [], d0 = Math.max(0, sN - Lf), d1 = Math.min(Lb, sN), hov = e > 1900 && e < 2700 ? 1 : 0;
+        for (var d = d0; d1 > d0; d += STEP) {
+          var dd = Math.min(d, d1), q = pathAt(sp, sN - dd), u = dd / Lb, env = Math.min(1, u * 5) * (1 - 0.5 * u), off = (4 + 3 * hov) * env * Math.sin(dd * 0.045 - e * 0.009);
+          P.push({ x: q.x - q.ty * off, y: q.y + q.tx * off, tx: q.tx, ty: q.ty, bb: q.bb, u: u, w: widthS(u) * Wd / 2 });
+          if (dd >= d1) break;
+        }
+        // the head
+        var head = null;
+        if (sHead < Lf + 4) {
+          var pn = pathAt(sp, Math.max(0, sN)), ph = pathAt(sp, sHead), ha = Math.atan2(ph.y - pn.y, ph.x - pn.x), hb = pn.bb;
+          if (sN < 0) ha = Math.atan2(ph.ty, ph.tx);
+          head = { x: sN < 0 ? hc[0] : pn.x, y: sN < 0 ? hc[1] : pn.y, a: ha, sc: hsc * (sN < 0 ? 0.55 + 0.45 * clamp(sHead / HL, 0, 1) : 1), B: (hb >= 0 ? 1 : -1) * Math.max(0.5, Math.abs(hb)), jaw: 0.12 + 0.06 * Math.sin(e * 0.02) };
+          if (e < 1000) head.jaw = 0.35 * (1 - clamp((e - 600) / 400, 0, 1)) + 0.12;
+          if (e > 2000 && e < 2700) {   // roar: rear back, lunge, breathe
+            var rear = ease.inOut((e - 2000) / 180), lunge = ease.out((e - 2180) / 110), close = ease.inOut((e - 2560) / 110);
+            var aR = angLerp(angLerp(aEnd, aEnd - faceS * 0.45, rear), roarA, lunge);
+            head.a = angLerp(aR, aEnd, close) + (lunge > 0 && close < 1 ? Math.sin(e * 0.08) * 0.03 : 0); head.B = faceS;
+            var pull = (-8 * rear + 14 * lunge) * (1 - close), dx = Math.cos(head.a) * pull, dy = Math.sin(head.a) * pull;
+            head.x += dx; head.y += dy; head.sc *= 1 + 0.14 * lunge * (1 - close);
+            head.jaw = (0.25 * rear * (1 - lunge) + (big ? 0.8 : 0.66) * lunge) * (1 - close) + 0.12 * close;
+            for (i = 0; i < Math.min(8, P.length); i++) { P[i].x += dx * (1 - i / 8); P[i].y += dy * (1 - i / 8); }
+          }
+        }
+        ctx.globalAlpha = fade;
+        // lift shadow (light) or glow aura (dark)
+        if (P.length > 1) {
+          ctx.save(); ctx.lineCap = 'round'; ctx.lineJoin = 'round';
+          if (dark) { ctx.globalCompositeOperation = 'lighter'; ctx.strokeStyle = css(pal.aura, 0.16 * fade); ctx.lineWidth = Wd + 22; ctx.beginPath(); polyline(ctx, P.map(function (p) { return [p.x, p.y]; })); ctx.stroke(); ctx.lineWidth = Wd + 9; ctx.strokeStyle = css(pal.aura, 0.22 * fade); ctx.stroke(); }
+          else { ctx.strokeStyle = 'rgba(0,0,0,' + 0.16 * fade + ')'; ctx.lineWidth = Wd * 0.85; ctx.beginPath(); polyline(ctx, P.map(function (p) { return [p.x + 7, p.y + 12]; })); ctx.stroke(); }
+          ctx.restore();
+          paintSerpent(ctx, P, pal, e, Wd);
+        }
+        if (head) {
+          paintDragonHead(ctx, head, pal, e);
+          // two long whiskers that trail behind, taken from the snout's recent history
+          var w1 = headPoint(head, 38, -1.5), w2 = headPoint(head, 35.5, 0.8);
+          hist.push({ e: e, a: w1, b: w2 }); while (hist.length && e - hist[0].e > 520) hist.shift();
+          [[w1, 'a', -0.9, 0], [w2, 'b', 1.1, 1.7]].forEach(function (W) {
+            var pts = [W[0]], hi = hist.length - 1;
+            for (var j = 1; j <= 16; j++) {
+              var te = e - j * 10; while (hi > 0 && hist[hi].e > te) hi--;
+              var hp = hist[hi][W[1]], rest = headPoint(head, (W[1] === 'a' ? 38 : 35.5) - j * 3.3, (W[1] === 'a' ? -1.5 : 0.8) + j * W[2] + j * j * W[2] * 0.09 + Math.sin(e * 0.008 + j * 0.45 + W[3]) * j * 0.55);
+              var lx = hp[0] - W[0][0], ly = hp[1] - W[0][1], ll = Math.hypot(lx, ly), cap = j * 3.2 * hsc; if (ll > cap) { lx *= cap / ll; ly *= cap / ll; }
+              pts.push([W[0][0] + lx + (rest[0] - W[0][0]) * 0.8, W[0][1] + ly + (rest[1] - W[0][1]) * 0.8]);
+            }
+            ctx.lineCap = 'round'; ctx.lineJoin = 'round';
+            ctx.beginPath(); polyline(ctx, pts); ctx.strokeStyle = css(pal.ink); ctx.lineWidth = 2.8; ctx.stroke();
+            ctx.strokeStyle = css(mix(pal.mane, [255, 250, 225], 0.45)); ctx.lineWidth = 1.4; ctx.stroke();
+          });
+          var mouth = headPoint(head, 33, 3.5);
+          if (e >= 2200 && !ev.roar) {
+            ev.roar = true;
+            ripple(st, gm, mouth[0], mouth[1], { colour: st.col.gold, width: 3.5, peak: big ? 0.95 : 0.75, duration: 1100, fill: big ? st.col.gold : null });
+            waves.push({ e: e, x: mouth[0], y: mouth[1], R: bw * (big ? 0.95 : 0.7) }); if (big) waves.push({ e: e + 140, x: mouth[0], y: mouth[1], R: bw * 1.1 });
+            for (i = 0; i < (big ? 26 : 14); i++) { var ea = Math.random() * 6.283, v = 60 + Math.random() * 150; flame(st, { x: mouth[0], y: mouth[1], vx: Math.cos(ea) * v, vy: Math.sin(ea) * v, life: 1100 + Math.random() * 1100, r0: 1 + Math.random() * 1.4, kind: 'ember' }); }
+            jolt(big ? 6 : 4);
+          }
+          if (e >= 2200 && e < 2560 && t - lastFire > 15) { lastFire = t; fireBreath(st, mouth, head.a, { big: big, n: big ? 2.2 : 1.6, v: 1.3, r: big ? 1.4 : 1.15, life: 1.15 }); }
+          // flawless: the head chases a glowing pearl
+          if (pal.gold) {
+            var pp = e < 2000 ? pathAt(sp, Math.min(Lf, sHead + 34)) : e < 2600 ? { x: mouth[0] + Math.cos(roarA - faceS * 1.2) * 26, y: mouth[1] + Math.sin(roarA - faceS * 1.2) * 26 } : pathAt(sp, Math.min(Lf, sHead + 30));
+            var px = pp.x + Math.sin(e * 0.006) * 5, py = pp.y + Math.cos(e * 0.0075) * 5;
+            ctx.save(); ctx.globalCompositeOperation = 'lighter'; ctx.drawImage(sprite([255, 236, 190]), px - 16, py - 16, 32, 32); ctx.restore();
+            var pg = ctx.createRadialGradient(px - 1.8, py - 1.8, 0.4, px, py, 6); pg.addColorStop(0, '#fff'); pg.addColorStop(0.6, '#f6e9ff'); pg.addColorStop(1, '#d9c4a0');
+            ctx.fillStyle = pg; ctx.beginPath(); ctx.arc(px, py, 6, 0, Math.PI * 2); ctx.fill(); ctx.strokeStyle = css(pal.ink); ctx.lineWidth = 1; ctx.stroke();
+          }
+        }
+        ctx.globalAlpha = 1;
+        if (sHead > Lf && !ev.enter) { ev.enter = true; flashes.push({ e: e, x: hc[0], y: hc[1], R: S * 4 }); burst(st, hc[0], hc[1], 18, { colour: st.col.gold, speed: 170, life: 1300, size: 2.6, gold: 0.8 }); ripple(st, gm, hc[0], hc[1], { colour: st.col.gold, width: 3, peak: 0.7, duration: 1000 }); }
+      }
+      ctx.save(); ctx.globalCompositeOperation = 'lighter';
+      // a bright cap over the exit point hides where the body meets the board
+      if (open) { var cr = S * 0.95; ctx.globalAlpha = 0.95; ctx.drawImage(sprite([255, 250, 225]), hc[0] - cr, hc[1] - cr, 2 * cr, 2 * cr); ctx.drawImage(sprite(pal.aura), hc[0] - cr * 1.3, hc[1] - cr * 1.3, 2.6 * cr, 2.6 * cr); }
+      if (e > 560 && !ev.flash) { ev.flash = true; flashes.push({ e: 560, x: hc[0], y: hc[1], R: S * 7 }); }
+      flashes = flashes.filter(function (f) {
+        var a = (e - f.e) / 340; if (a > 1) return false; if (a < 0) return true;
+        var r = S + (f.R - S) * ease.out(a); ctx.globalAlpha = Math.pow(1 - a, 1.5); ctx.drawImage(sprite([255, 255, 255]), f.x - r, f.y - r, 2 * r, 2 * r); ctx.drawImage(sprite([255, 255, 255]), f.x - r * 0.4, f.y - r * 0.4, r * 0.8, r * 0.8); return true;
+      });
+      ctx.globalAlpha = 1;
+      // shockwave rings from the roar
+      waves = waves.filter(function (w) {
+        var a = (e - w.e) / 620; if (a > 1) return false; if (a < 0) return true;
+        var r = 10 + w.R * ease.out(a); ctx.strokeStyle = 'rgba(255,240,200,' + (1 - a) * 0.9 + ')'; ctx.lineWidth = 6 * (1 - a) + 0.6;
+        ctx.beginPath(); ctx.arc(w.x, w.y, r, 0, Math.PI * 2); ctx.stroke();
+        ctx.strokeStyle = css(st.col.gold, (1 - a) * 0.6); ctx.lineWidth = 2; ctx.beginPath(); ctx.arc(w.x, w.y, r * 0.86, 0, Math.PI * 2); ctx.stroke(); return true;
+      });
+      ctx.restore();
+      return true;
+    });
+    return END;
+  }
+
   function victory(host, o) {
     o = o || {};
     var st = state(host, true); if (!st) return done();
@@ -615,56 +963,7 @@
       persistVictory(st, colour, path);
       return effect(st, 650);
     }
-    var Tg = clamp(L * 2.6, 550, 1000), t0 = now(), tHead = 150 + Tg, tRear = tHead + 260, tBreath = tHead + 520;
-    var Db = clamp((o.comeback ? 1050 : 820), 500, 2560 - tBreath), tSettle = Math.max(2380, tBreath + Db - 120), END = 3000;
-    var woke = {}, lastFire = 0, mouthA = fireA;
-    edgeGlow(st, gm, colour, { duration: Tg + 900, delay: 120, peak: 0.26, rest: 0.16 });
-    // stones on the body light up as the body reaches them
-    var bodyS = bodyStones.map(function (i) { var c = cxy(i, n), best = 0, bd = 1e9; sp.forEach(function (p) { var d = Math.hypot(p.x - c[0], p.y - c[1]); if (d < bd) { bd = d; best = p.s; } }); return best; });
-    addPainter(st, function (t, ctx) {
-      var e = t - t0; if (e > END + 200) return false;
-      var grow = ease.inOut((e - 150) / Tg), gL = Math.max(0.01, grow * L);
-      if (e < 150) return true;
-      bodyStones.forEach(function (i, k) {
-        if (woke[k] || gL < bodyS[k] - 1) return; woke[k] = true;
-        var last = k === bodyStones.length - 1;
-        lightStone(st, gm, i, colour, { gold: true, flash: last ? 0.95 : 0.5, rest: 0.55 });
-        var c = cxy(i, n); burst(st, c[0], c[1], last ? 16 : 3, { colour: pal.base, speed: last ? 140 : 60, life: 1300, size: 2.4, gold: 0.6 });
-        if (last) ripple(st, gm, c[0], c[1], { colour: st.col.gold, width: 3, peak: 0.7, duration: 1100 });
-      });
-      // the head: forms, rears back, then lunges and breathes
-      var hf = (e - tHead) / 320, rear = ease.inOut((e - tRear) / 260), lunge = ease.out((e - tBreath) / 160), breathing = e >= tBreath && e < tBreath + Db;
-      var closeJaw = ease.inOut((e - tBreath - Db) / 250), aH = angLerp(a0, fireA, ease.inOut((e - tHead) / 520));
-      var head = null;
-      if (hf > 0) {
-        var sc = hs * ease.back(hf) * (1 + 0.16 * rear * (1 - 0.6 * closeJaw)), pull = -5 * rear + 7 * lunge * (1 - closeJaw);
-        var tg = bodyGeom(sp, L - 1, L, { uBase: 0, Ltot: L, W: Wd, amp: 3.2 }, t).c, tip = tg[tg.length - 1];
-        head = { x: tip[0] + Math.cos(aH) * pull, y: tip[1] + Math.sin(aH) * pull, a: aH + (breathing ? Math.sin(e * 0.018) * 0.05 : 0), sc: sc, B: HB,
-          jaw: 0.42 * rear * (1 - closeJaw) + (breathing ? 0.06 * Math.sin(e * 0.03) : 0), lift: rear * (1 - closeJaw), pearl: data.pearl && hf > 0.6,
-          blink: (e > tSettle - 400 && e < tSettle - 250) ? 1 : 0, alpha: clamp(hf * 2, 0, 1) };
-        mouthA = head.a;
-      }
-      if (breathing && t - lastFire > 15) {
-        lastFire = t;
-        var mouth = headPoint(head, 30, 1.5), ramp = clamp((e - tBreath) / 140, 0, 1) * clamp((tBreath + Db - e) / 160, 0, 1);
-        if (Math.random() < 0.35 + 0.65 * ramp) fireBreath(st, mouth, mouthA, { big: !!o.comeback });
-      }
-      var alpha = 1 - ease.inOut((e - tSettle) / (END - tSettle));
-      paintDragon(ctx, { sp: sp, s0: 0, s1: gL, uBase: 0, Ltot: L, W: Wd, amp: 3.2 * (1 - ease.inOut((e - tSettle + 300) / 600)), pal: pal, back: back, alpha: alpha, cap: hf <= 0.3, head: head }, t);
-      return true;
-    });
-    // the breath: ripple, board exhale, the rest of the chain catches fire stone by stone
-    later(st, tBreath, function () {
-      ripple(st, gm, hc[0], hc[1], { colour: st.col.gold, width: 3, peak: o.comeback ? 0.9 : 0.65, duration: 1200, fill: o.comeback ? st.col.gold : null });
-      edgeGlow(st, gm, colour, { duration: 1200, peak: o.comeback ? 0.5 : 0.4, rest: 0.18, thinPeak: 1, thinRest: 0.55 });
-      var reach = o.comeback ? 340 : 260;
-      restStones.forEach(function (i) {
-        var c = cxy(i, n), d = Math.hypot(c[0] - hc[0], c[1] - hc[1]);
-        later(st, 90 + d / reach * 1000, function () { lightStone(st, gm, i, colour, { gold: true, flash: 0.7, rest: 0.55 }); flame(st, { x: c[0], y: c[1], vx: 0, vy: -30, life: 700, r0: 4, r1: 14, kind: 'fire' }); });
-      });
-    });
-    exhale(st, tBreath + 60, o.comeback ? 0.014 : 0.01);
-    later(st, tSettle - 80, function () { settleDragon(st, data, 700); });
+    var END = summon(st, o, colour, hc, path, function () { settleDragon(st, data, 700); });
     persistVictory(st, colour, path);
     return effect(st, END);
   }
@@ -678,20 +977,7 @@
     var data = { sp: sp, s0: Ltot - Lb, L: Ltot, W: Wd, pal: pal, back: back, head: { x: end.x, y: end.y, a: fireA, sc: hs, B: HB, jaw: 0 }, pearl: !!o.flawless, colour: colour, stones: [], Lb: Lb };
     edgeGlow(st, gm, colour, { duration: 1400, peak: 0.4 });
     if (still) { settleDragon(st, data, 0); persistVictory(st, colour, []); return effect(st, 650); }
-    var t0 = now(), tIn = 1750, tRear = 150 + tIn, tBreath = tRear + 250, Db = 520, tSettle = 2400, END = 3000, lastFire = 0;
-    addPainter(st, function (t, ctx) {
-      var e = t - t0; if (e > END + 200) return false;
-      var h = Lb + (Ltot - Lb) * ease.out((e - 150) / tIn), s0 = Math.max(0, h - Lb), p = spineAt(sp, h);
-      var aMove = Math.atan2(p.ty, p.tx), rear = ease.inOut((e - tRear) / 260), breathing = e >= tBreath && e < tBreath + Db, closeJaw = ease.inOut((e - tBreath - Db) / 220);
-      var tg = bodyGeom(sp, h - 1, h, { uBase: s0, Ltot: Lb, W: Wd, amp: 2.6 }, t).c, tip = tg[tg.length - 1];
-      var head = { x: tip[0], y: tip[1], a: angLerp(aMove, fireA, rear), sc: hs * (1 + 0.15 * rear * (1 - closeJaw)), B: HB, jaw: 0.4 * rear * (1 - closeJaw), lift: rear * (1 - closeJaw), pearl: data.pearl, alpha: clamp((e - 150) / 200, 0, 1) };
-      if (breathing && t - lastFire > 18) { lastFire = t; fireBreath(st, headPoint(head, 30, 1.5), head.a, { big: !!o.comeback, v: 0.6, r: 0.8 }); }
-      var alpha = (1 - ease.inOut((e - tSettle) / (END - tSettle))) * clamp((e - 120) / 160, 0, 1);
-      paintDragon(ctx, { sp: sp, s0: s0, s1: h, uBase: h - Lb, Ltot: Lb, W: Wd, amp: 2.6 * (1 - ease.inOut((e - tSettle + 300) / 600)), pal: pal, back: back, alpha: alpha, head: head }, t);
-      return true;
-    });
-    later(st, tBreath, function () { ripple(st, gm, c[0], c[1], { colour: st.col.gold, duration: 1300, peak: 0.5 }); exhale(st, 0); });
-    later(st, tSettle - 80, function () { settleDragon(st, data, 700); });
+    var END = summon(st, o, colour, c, [], function () { settleDragon(st, data, 700); });
     persistVictory(st, colour, []);
     return effect(st, END);
   }
@@ -916,7 +1202,7 @@
   /* ---------- cancel ---------- */
   function cancelMain(st) {
     st.timers.forEach(clearTimeout); st.timers = [];
-    st.tasks = []; st.shards = []; st.painters = []; st.fire = [];
+    st.tasks = []; st.shards = []; st.painters = []; st.fire = []; st.wide = false;
     if (st.ctx) { st.ctx.setTransform(1, 0, 0, 1, 0, 0); st.ctx.clearRect(0, 0, st.cv.width, st.cv.height); }
     st.stoneAnims.forEach(function (a) { try { a.cancel(); } catch (e) { /* ignore */ } }); st.stoneAnims = [];
     if (st.board) Array.prototype.forEach.call(st.board.querySelectorAll('.stone, .ring, .num'), function (s) { if (s.style && (s.style.fill || s.style.transform || s.style.opacity)) { s.style.fill = ''; s.style.transform = ''; s.style.opacity = ''; } });

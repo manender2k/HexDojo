@@ -1,0 +1,80 @@
+<!DOCTYPE html>
+<html lang="en">
+<head>
+<meta charset="utf-8">
+<title>HexNet test</title>
+<style>
+  body { font: 14px system-ui, sans-serif; margin: 16px; max-width: 900px; }
+  fieldset { margin: 8px 0; } input, select, button { font: inherit; margin: 2px; }
+  #log { background: #111; color: #ddd; padding: 8px; height: 380px; overflow: auto; font: 12px monospace; white-space: pre-wrap; }
+  .in { color: #7fd; } .out { color: #fd7; } .ev { color: #aaa; } .er { color: #f77; }
+  #status { font-weight: bold; }
+</style>
+</head>
+<body>
+<h2>HexNet test page</h2>
+<p>Open this page in two tabs. Tab A: Host. Tab B: paste the code and Join (same transport). Status: <span id="status">idle</span></p>
+<fieldset>
+  Transport <select id="tr"><option value="local">local (BroadcastChannel)</option><option value="peerjs">peerjs (WebRTC)</option></select>
+  Name <input id="name" value="Player" size="10">
+  <button id="host">Host</button>
+  Code <input id="code" size="8"> <button id="join">Join</button>
+  <button id="close">Close</button>
+  <label><input type="checkbox" id="dbg"> debug</label>
+</fieldset>
+<fieldset>
+  <button id="ping">send move (next ply)</button>
+  <input id="chat" placeholder="chat text"> <button id="sendchat">send chat</button>
+  <button id="resign">resign</button> <button id="rm">rematch?</button> <button id="start">start</button>
+  <button id="bad">send invalid (expect throw)</button>
+</fieldset>
+<div>Link: <a id="link" href="#"></a></div>
+<div id="log"></div>
+<script src="../src/net.js"></script>
+<script>
+  var $ = function (id) { return document.getElementById(id); };
+  var room = null, ply = 0, game = { id: "g_test", size: 9, swap: true, moves: [] };
+  function log(cls, text) {
+    var d = document.createElement("div"); d.className = cls;
+    d.textContent = new Date().toISOString().slice(11, 23) + " " + text; $("log").appendChild(d); $("log").scrollTop = 1e9;
+  }
+  function status(s) { $("status").textContent = s; }
+  var handlers = {
+    onOpen: function (p) { status("open"); log("ev", "onOpen " + JSON.stringify(p)); },
+    onMessage: function (m) { log("in", "<- " + JSON.stringify(m)); if (m.t === "move") { ply = m.ply; game.moves.push({ m: m.m }); } },
+    onClose: function (r) { status("closed: " + r); log("ev", "onClose " + r); room = null; },
+    onError: function (e) { log("er", "onError [" + e.code + "] " + e.message); },
+    onPeerLost: function (w) { status("lost (reconnecting...)"); log("ev", "onPeerLost " + w); },
+    onReconnect: function (p) { status("open (reconnected)"); log("ev", "onReconnect " + JSON.stringify(p)); },
+    getSync: function () { return game; }
+  };
+  function send(m) {
+    if (!room) return log("er", "no room");
+    try { var ok = room.send(m); log("out", "-> " + JSON.stringify(m) + (ok ? "" : " (queued)")); } catch (e) { log("er", "send threw: " + e.message); }
+  }
+  $("dbg").onchange = function () { HexNet.config.debug = this.checked; };
+  $("host").onclick = function () {
+    status("hosting...");
+    HexNet.host({ name: $("name").value, settings: { size: 9, swap: true, clock: null, hostColour: "red" }, transport: $("tr").value }, handlers)
+      .then(function (r) { room = r; $("code").value = r.code; $("link").textContent = $("link").href = r.link; status("waiting for guest, code " + r.code); log("ev", "hosting " + r.code + " via " + r.transport); })
+      .catch(function (e) { status("error"); });
+  };
+  $("join").onclick = function () {
+    status("joining...");
+    HexNet.join($("code").value, { name: $("name").value, transport: $("tr").value }, handlers)
+      .then(function (r) { room = r; log("ev", "joined " + r.code + " via " + r.transport); })
+      .catch(function () { status("error"); });
+  };
+  $("close").onclick = function () { if (room) { room.close(); log("ev", "closed by me"); status("closed"); room = null; } };
+  $("ping").onclick = function () { ply++; var m = "abcdefghi"[ply % 9] + (1 + ply % 9); game.moves.push({ m: m }); send({ t: "move", m: m, ply: ply, clock: 170000 }); };
+  $("sendchat").onclick = function () { send({ t: "chat", text: $("chat").value || "hello" }); };
+  $("resign").onclick = function () { send({ t: "resign" }); };
+  $("rm").onclick = function () { send({ t: "rematch?" }); };
+  $("start").onclick = function () { send({ t: "start", settings: { size: 9, swap: true }, hostColour: "red" }); };
+  $("bad").onclick = function () { send({ t: "move", m: "alert(1)", ply: -1 }); };
+  var j = HexNet.parseJoinHash(location.hash);
+  if (j) { $("code").value = j.code; $("tr").value = j.transport; log("ev", "join link detected: " + j.code + " (" + j.transport + ")"); }
+  log("ev", "transports: " + HexNet.transports().join(", "));
+</script>
+</body>
+</html>

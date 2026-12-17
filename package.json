@@ -1,0 +1,15 @@
+{
+  "name": "hex-dojo",
+  "version": "1.0.0",
+  "private": true,
+  "description": "Hex Dojo: learn, practise and master the board game Hex. Coached games, timed matches, online play and game review in one offline-capable page.",
+  "scripts": {
+    "build": "node scripts/build.js",
+    "build:fresh": "node scripts/build.js --fresh",
+    "test": "node tests/run-all.js",
+    "serve": "npx --yes http-server dist -c-1",
+    "icons": "node scripts/icons.js"
+  },
+  "engines": { "node": ">=18" },
+  "devDependencies": {}
+}

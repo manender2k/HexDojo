@@ -1,0 +1,8 @@
+node_modules/
+# dist/ is rebuilt by CI for GitHub Pages; keep it out of git (run `npm run build` locally to get it)
+dist/
+*.log
+.DS_Store
+Thumbs.db
+.vscode/
+.idea/

@@ -3,26 +3,24 @@
 <h1 align="center">Hex Dojo</h1>
 
 <p align="center"><b>Learn, practise and master the board game Hex.</b><br>
-A coach that shows both sides' best moves while you play, timed matches, online multiplayer and a chess.com-style game review that finds the move where you started losing. One page, works offline, installs as an app.</p>
+Five characters to beat, a coach that shows both sides' best moves while you play, live commentary, timed matches, online multiplayer and a chess.com-style game review that finds the move where you started losing. Win, and your chain rises off the board as a dragon. One page, works offline, installs as an app.</p>
 
-<p align="center"><a href="https://manender2k.github.io/HexDojo/">Play it live</a> (after GitHub Pages is enabled, see below)</p>
+<p align="center"><b><a href="https://manender2k.github.io/HexDojo/">▶ Play it live: manender2k.github.io/HexDojo</a></b></p>
 
 ---
-
-<!-- Screenshots: replace the placeholders with real captures (e.g. docs/screenshots/*.png) -->
-| Arena with live insights | Game review with advantage graph | Lessons and drills |
-|---|---|---|
-| _screenshot: arena_ | _screenshot: review_ | _screenshot: learn_ |
 
 ## Features
 
 - **Arena**
-  - **Coach mode** (practice): play the bot while the engine shows *your* best moves, the *opponent's* best ideas (threats), why each move matters (bridges, edge templates, ladders, blocks) and a short plan.
-  - **Match mode** (real game): timed games against the bot at 5 levels, with insights hidden.
+  - **Coach mode** (practice): play a character while the coach shows *your* best moves, the *opponent's* best ideas (threats), why each move matters (bridges, edge templates, ladders, blocks) and a short plan.
+  - **Match mode** (real game): rated, timed games with insights hidden. Recent games show your rating change (+18 / −12).
+  - **Five characters**: Pebble, Apprentice, Ronin, Sensei and Grandmaster, from about 800 to 2000, each with their own backstory, humour and trash talk.
+  - **Live commentary**: a commentator plus your opponent react to bridges, cuts, ladders, comebacks and big swings. Based on how sports games and chess sites do commentary (see `docs/COMMENTARY.md`). It never gives away the best move in a real game.
+  - **Dragon victory**: your winning chain cracks with light and a whiskered jade dragon rises out of the board, roars and dives back in (gold for a flawless win). Gentle defeat animation, wooden sound effects, low-time warning on the clock.
   - **Pass and play** on one device.
   - **Online** multiplayer with a room code or link (peer to peer, see privacy note).
 - **Live insights**: win-probability bar for both sides, top candidate moves with explanations, opponent threats.
-- **Review**: after a game the engine analyses every move, classifies it (best, excellent, good, inaccuracy, mistake, blunder), draws an **advantage graph** for both sides, marks the **turning point** where the game was lost, gives accuracy per side, and lets you practise from any position. Games can be shared as a link.
+- **Review**: after a game every move is studied and labelled (Sharpest, Great, Good, Wobbly, Slip, Ouch), great moves get a little celebration, draws an **advantage graph** for both sides, marks the **turning point** where the game was lost, gives accuracy per side, and lets you practise from any position. Games can be shared as a link.
 - **Learn**: short lessons (rules, bridges, edge templates, ladders, blocking, swap), each with a verified puzzle.
 - **Drills**: tiered tactical puzzles with spaced repetition; every answer is proven by a solver at build time.
 - **Replay**: step through annotated games.
@@ -60,6 +58,10 @@ src/            plain browser JavaScript, no bundler; each file is an IIFE publi
   board.js      HexBoard: SVG board renderer
   engine.js     HexEngine: analysis engine (runs in a Web Worker, falls back to the main thread)
   net.js        HexNet: online play (PeerJS, loaded lazily) and same-browser BroadcastChannel
+  sfx.js        HexSfx: wooden sound effects (WebAudio)
+  persona.js    HexPersona: the five characters and their lines
+  commentary.js HexCommentary: live commentary (event detection, excitement, no repeats)
+  fx.js         HexFx: dragon victory, defeat and highlight animations   + fx.css
   app.js        shell, tabs, Learn / Drills / Replay / Coach card
   arena.js      Arena tab (coach, match, pass and play, online)        + arena.css
   review.js     Review tab (analysis, advantage graph, turning point)  + review.css
@@ -70,6 +72,8 @@ public/         web manifest, service worker (cache version stamped at build), i
 scripts/        build.js (inlines everything into dist/index.html), icons.js
 tests/          test_*.js, run by tests/run-all.js
 docs/CONTRACTS.md   module APIs, game-record format, share-link format
+docs/VOICE.md       how the app talks (warm, human, a little cheeky)
+docs/COMMENTARY.md  commentary research and how it is used
 learn-pack/     companion learning material (see below)
 ```
 

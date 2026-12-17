@@ -243,6 +243,7 @@
       if (S.job !== tok) return; S.prog = f;
       if (partial && partial.evals) S.partial = partial.evals;
       paintProgress(); if (partial && partial.evals) paintGraph();
+      if (!S.an) { var sb = $('#rv-head .rv-sub'); if (sb) sb.innerHTML = sb.innerHTML.replace(/\(\d+%\)/, '(' + Math.round(f * 100) + '%)'); }
     };
     var ok = function (res) {
       if (S.job !== tok) return;
@@ -313,8 +314,8 @@
     var h = '<div class="rv-listgrid"><div><h2 class="rv-pagetitle">Game review</h2>' +
       '<p class="muted rv-lede">Pick a game to see where it was won and lost, move by move.</p>' +
       (sv.length ? '<div class="rv-games">' + sv.map(function (g, i) { return gameRow(g, i, 'saved'); }).join('') + '</div>' :
-        '<div class="rv-empty">No saved games yet. Finish a game in the Arena and it appears here, or paste moves on the right.' +
-        (window.DojoViews.arena ? ' <button class="btn primary" data-a="arena">Play a game</button>' : '') + '</div>') + '</div>' +
+        '<div class="rv-empty"><p>No games yet. Every game you finish lands here with a full move-by-move report: where you started losing, the better move, and how the advantage swung.</p>' +
+        (window.DojoViews.arena ? '<p><button class="btn primary" data-a="arena">Play a game</button></p>' : '') + '</div>') + '</div>' +
       '<div><div class="card"><h3>Analyse any game</h3><p class="small muted">Paste moves separated by spaces, for example <code>e5 swap c3 d4</code>. Move numbers are ignored.</p>' +
       '<textarea id="rv-paste" class="rv-paste" rows="3" placeholder="e5 swap c3 d4 ..."></textarea>' +
       '<div class="row" style="margin-top:6px"><label class="f">Board<select id="rv-psize"><option value="0">auto</option>' + [5, 7, 9, 11, 13, 19].map(function (s) { return '<option value="' + s + '">' + s + ' x ' + s + '</option>'; }).join('') + '</select></label>' +
@@ -330,15 +331,19 @@
       try { S.pasteErr = ''; openGame(parsePaste($('#rv-paste').value, $('#rv-psize').value, $('#rv-pswap').checked)); }
       catch (e) { var txt = $('#rv-paste').value; S.pasteErr = e.message; renderList(); $('#rv-paste').value = txt; }
     };
-    var ab = $('[data-a="arena"]', S.sec); if (ab) ab.onclick = function () { S.api.show('arena'); };
+    var ab = $('[data-a="arena"]', S.sec); if (ab) ab.onclick = function () { S.api.show('arena', { rematch: true }); };
   }
 
   /* ---------- painting: game screen ---------- */
-  function openGame(rec) {
+  /* ply (optional): open positioned at that ply (0 = start, N = final). Analysis starts at once when there is none cached;
+     the board, moves and graph are usable meanwhile. */
+  function openGame(rec, ply) {
     cancelJob(); stopAuto();
-    S.game = normRecord(rec); S.an = getCache(S.game); S.ply = S.game.moves.length; S.shareLink = ''; S.msg = ''; S.only = false;
+    S.game = normRecord(rec); S.an = getCache(S.game); S.shareLink = ''; S.msg = ''; S.only = false;
+    var N = S.game.moves.length; S.ply = typeof ply === 'number' && isFinite(ply) ? Math.max(0, Math.min(N, Math.round(ply))) : N;
     renderGame();
     if (!S.an) startAnalysis();
+    if (typeof ply === 'number') setTimeout(function () { var bc = $('.rv-boardcard'); if (bc && S.view === 'game' && bc.getBoundingClientRect().top > window.innerHeight * 0.6) bc.scrollIntoView({ block: 'start', behavior: 'smooth' }); }, 60);
     var code = encodeShare(S.game);
     setTimeout(function () { try { if (S.view === 'game' && S.sec.classList.contains('on')) history.replaceState(null, '', '#review=' + code); } catch (e) { /* file:// */ } }, 0);
   }
@@ -352,7 +357,8 @@
     S.sec.innerHTML = '<div class="rv-top"><button class="btn ghost rv-back" data-a="back">&lsaquo; All games</button>' +
       '<div class="rv-topline"><div class="rv-title"><h2>' + esc(title) + '</h2><p class="small muted">' + meta.join(' &middot; ') + '</p></div>' +
       '<div class="rv-tools"><label class="rv-depth small muted">Depth <select id="rv-depth" title="Analysis depth">' + Object.keys(DEPTH).map(function (d) { return '<option value="' + d + '"' + (d === S.depth ? ' selected' : '') + '>' + DEPTH[d].t + '</option>'; }).join('') + '</select></label>' +
-      '<button class="btn ghost small" data-a="analyse">' + (S.an ? 'Re-analyse' : 'Analyse') + '</button><button class="btn ghost small" data-a="share">Share</button></div></div>' +
+      '<button class="btn ghost small" data-a="analyse">' + (S.an ? 'Re-analyse' : 'Analyse') + '</button><button class="btn ghost small" data-a="share">Share</button>' +
+      (window.DojoViews.arena ? '<button class="btn small rv-again" data-a="again" title="Start a new game with the same settings">Play again</button>' : '') + '</div></div>' +
       '<div id="rv-prog"></div><div id="rv-sharebox"></div></div>' +
       '<section class="rv-report" id="rv-head"></section>' +
       '<section class="rv-graphwrap" id="rv-graphcard"><div class="rv-h"><h3>Advantage</h3><span class="small muted" id="rv-gcap"></span></div><div id="rv-graph" class="rv-graph"></div><div id="rv-tlabels" class="rv-tlabels"></div></section>' +
@@ -368,6 +374,7 @@
     var A = function (a, f) { var b = $('[data-a="' + a + '"]', S.sec); if (b) b.onclick = f; };
     A('back', function () { cancelJob(); renderList(); try { history.replaceState(null, '', '#review'); } catch (e) { /* ignore */ } });
     A('analyse', startAnalysis); A('share', doShare);
+    A('again', function () { stopAuto(); cancelJob(); S.api.show('arena', { rematch: true }); });
     A('first', function () { stopAuto(); go(0); }); A('prev', function () { stopAuto(); go(S.ply - 1); });
     A('next', function () { stopAuto(); go(S.ply + 1); }); A('last', function () { stopAuto(); go(rec.moves.length); });
     A('auto', function () {
@@ -494,7 +501,7 @@
   function paintHead() {
     var h = $('#rv-head'); if (!h) return;
     var rec = S.game, an = S.an, me = meOf(rec);
-    if (!an) { h.innerHTML = '<p class="rv-lead muted">' + (S.job ? 'The engine is replaying every move. The report appears here when it finishes; you can browse the game meanwhile.' : 'This game has not been analysed yet.') + '</p>' + (S.job ? '' : '<button class="btn primary" data-a="analyse2">Analyse this game</button>'); var b = $('[data-a="analyse2"]', h); if (b) b.onclick = startAnalysis; return; }
+    if (!an) { h.innerHTML = quickHead(rec, me) + (S.job ? '' : '<button class="btn primary" data-a="analyse2">Analyse this game</button>'); var b = $('[data-a="analyse2"]', h); if (b) b.onclick = startAnalysis; return; }
     var acc = function (c) { var sd = NAME[c], nm2 = pname(rec, c); return '<div class="rv-accbox ' + sd + (me === c ? ' me' : '') + '"><span class="rv-accn">' + an.accuracy[sd].toFixed(1) + '</span><span class="small muted">' + dot(c) + ' ' + esc(me === c ? 'Your' : nm2 + (/s$/i.test(nm2) ? '’' : '’s')) + ' accuracy</span></div>'; };
     var line = function (c) {
       var cnt = an.counts[NAME[c]] || {}, parts = ['inaccuracy', 'mistake', 'blunder'].map(function (k) { var v = cnt[k] || 0; return '<span class="' + (v ? 'rv-t-' + k : 'muted') + '">' + v + ' ' + (v === 1 ? CLS[k].t.toLowerCase() : CLS[k].p) + '</span>'; });
@@ -504,6 +511,21 @@
       '<p class="rv-countline small">' + line(1) + line(2) + '</p>';
     bindPractise(h);
     h.querySelectorAll('[data-ply]').forEach(function (b) { b.onclick = function () { stopAuto(); go(+b.getAttribute('data-ply')); var bc = $('.rv-boardcard'); if (bc) bc.scrollIntoView({ behavior: 'smooth', block: 'start' }); }; });
+  }
+  /* Before the engine finishes: say what is already known (result, length, time) so the first screen is useful at once. */
+  function quickHead(rec, me) {
+    var w = rec.result && rec.result.winner, N = rec.moves.length, s;
+    var how = w ? ({ connection: 'by connection', resign: 'by resignation', timeout: 'on time' }[rec.result.reason] || '') : '';
+    if (w && me) s = (NAME[me] === w ? 'You won' : 'You lost') + (how ? ' ' + how : '') + ' in ' + N + ' moves.';
+    else if (w) s = esc(pname(rec, w === 'red' ? 1 : 2)) + ' won' + (how ? ' ' + how : '') + ' in ' + N + ' moves.';
+    else s = 'Unfinished game, ' + N + ' moves.';
+    var dur = rec.started && rec.ended && rec.ended > rec.started ? Math.round((rec.ended - rec.started) / 1000) : 0;
+    var think = { red: 0, blue: 0 }; rec.moves.forEach(function (x) { if (x.ms) think[x.by] += x.ms; });
+    var bits = [];
+    if (dur) bits.push(Math.floor(dur / 60) + ' min ' + (dur % 60) + ' s played');
+    if (me && think[NAME[me]]) bits.push('you thought ' + Math.round(think[NAME[me]] / 1000) + ' s in total');
+    var sub = S.job ? 'The engine is checking every move now (' + Math.round(S.prog * 100) + '%). Step through the game meanwhile; the graph fills in as it goes.' : 'This game has not been analysed yet.';
+    return '<p class="rv-lead">' + s + ' <span class="rv-sub">' + (bits.length ? esc(bits.join(', ')) + '. ' : '') + sub + '</span></p>';
   }
   function culprit(an, side, t) {
     /* Only ever blame the side's own moves: its worst move shortly before the turning point,
@@ -591,7 +613,9 @@
   function doShare() {
     var link = location.href.split('#')[0] + '#review=' + encodeShare(S.game), box = $('#rv-sharebox');
     var show = function (msg) { box.innerHTML = '<div class="rv-share"><span class="small">' + msg + '</span><input readonly class="rv-link" value="' + esc(link) + '"></div>'; var i = $('.rv-link', box); i.onclick = function () { i.select(); }; i.select(); };
-    if (navigator.clipboard && navigator.clipboard.writeText) navigator.clipboard.writeText(link).then(function () { show('Link copied. Anyone who opens it sees this game in Review.'); }, function () { show('Copy this link:'); });
+    var toast = function (m) { if (window.HexDojo && HexDojo.toast) HexDojo.toast(m); };
+    if (navigator.share && window.matchMedia && window.matchMedia('(pointer: coarse)').matches) { navigator.share({ title: 'Hex game review', url: link }).catch(function () { /* cancelled */ }); return; }
+    if (navigator.clipboard && navigator.clipboard.writeText) navigator.clipboard.writeText(link).then(function () { toast('Review link copied'); show('Link copied. Anyone who opens it sees this game in Review.'); }, function () { show('Copy this link:'); });
     else show('Copy this link:');
   }
 
@@ -616,7 +640,9 @@
   /* ---------- view registration ---------- */
   function enter(sec, api, arg) {
     S.sec = sec; S.api = api; sec.classList.add('rv-root');
-    if (arg && arg.game) return openGame(arg.game);
+    if (arg && arg.game) return openGame(arg.game, arg.ply);
+    if (arg && typeof arg.ply === 'number' && S.view === 'game' && S.game) { renderGame(); if (!S.an && !S.job) startAnalysis(); return go(arg.ply); }
+    if (arg && arg.list) { cancelJob(); return renderList(); }
     if (S.view === 'game' && S.game) { renderGame(); if (!S.an && !S.job) startAnalysis(); }
     else renderList();
   }

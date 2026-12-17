@@ -1,0 +1,16 @@
+/* HexFx overlay (fx.js): sits over svg.board, same viewBox, never takes clicks. */
+.fx-layer { position: absolute; left: 0; top: 0; pointer-events: none; z-index: 2; transform-origin: 50% 50%; }
+.fx-svg { position: absolute; left: 0; top: 0; width: 100%; height: 100%; overflow: visible; pointer-events: none; transform-origin: 50% 50%; }
+.fx-svg * { pointer-events: none; transform-box: fill-box; transform-origin: center; }
+.fx-cv { position: fixed; left: 0; top: 0; width: 100vw; height: 100vh; pointer-events: none; }
+
+/* idle life while a human is thinking: the edges of the side to move breathe, the last stone shimmers */
+.fx-breathe { opacity: 0; animation: fx-breathe 4.2s ease-in-out infinite alternate; }
+@keyframes fx-breathe { from { opacity: 0; } to { opacity: .16; } }
+.fx-shimmer { animation: fx-spin 7s linear infinite, fx-glow 3.5s ease-in-out infinite alternate; opacity: .3; }
+@keyframes fx-spin { to { transform: rotate(360deg); } }
+@keyframes fx-glow { from { opacity: .12; } to { opacity: .42; } }
+.fx-paused .fx-breathe, .fx-paused .fx-shimmer { animation-play-state: paused; }
+@media (prefers-reduced-motion: reduce) {
+  .fx-breathe, .fx-shimmer { animation: none; opacity: 0; }
+}

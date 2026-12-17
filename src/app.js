@@ -19,6 +19,121 @@
     return mem;
   }
   function save() { try { localStorage.setItem(KEY, JSON.stringify(mem)); } catch (e) { /* private mode: keep in memory */ } }
+  function lsGet(k, d) { try { var v = JSON.parse(localStorage.getItem(k) || 'null'); return v == null ? d : v; } catch (e) { return d; } }
+  function lsSet(k, v) { try { localStorage.setItem(k, JSON.stringify(v)); } catch (e) { /* private mode */ } }
+
+  /* ---------- profile, practice days, daily goal ----------
+     hexdojo.profile.v1  = { name, seen }                       (first-run card, sidebar, bot greetings)
+     hexdojo.practice.v1 = { days: ['YYYY-MM-DD'], drills: { 'YYYY-MM-DD': n }, goal: 5 }
+     Rating and wins come from the Arena's own store (hexdojo.arena.v1), read defensively. */
+  var PROF_KEY = 'hexdojo.profile.v1', PRAC_KEY = 'hexdojo.practice.v1', ARENA_KEY = 'hexdojo.arena.v1', GAMES_KEY = 'hexdojo.games.v1';
+  function pad2(x) { return (x < 10 ? '0' : '') + x; }
+  function dayOf(t) { var d = new Date(t); return d.getFullYear() + '-' + pad2(d.getMonth() + 1) + '-' + pad2(d.getDate()); }
+  function today() { return dayOf(Date.now()); }
+  function practice() {
+    var p = lsGet(PRAC_KEY, {}); if (!p || typeof p !== 'object') p = {};
+    p.days = Array.isArray(p.days) ? p.days : []; p.drills = p.drills && typeof p.drills === 'object' ? p.drills : {}; p.goal = p.goal > 0 ? p.goal : 5;
+    return p;
+  }
+  function markPractised(kind) {
+    var p = practice(), t = today();
+    if (p.days.indexOf(t) < 0) { p.days.push(t); p.days = p.days.slice(-120); }
+    if (kind === 'drill') { var o = {}; o[t] = (p.drills[t] || 0) + 1; p.drills = o; }
+    lsSet(PRAC_KEY, p); paintProfile();
+    return p;
+  }
+  function streakDays() {
+    var set = {}; practice().days.forEach(function (d) { set[d] = 1; });
+    var gs = lsGet(GAMES_KEY, []); if (Array.isArray(gs)) gs.slice(0, 100).forEach(function (g) { var t = g && (g.ended || g.started); if (t) set[dayOf(t)] = 1; });
+    var d = new Date(), n = 0;
+    if (!set[dayOf(d)]) d.setDate(d.getDate() - 1);   // today not practised yet: the streak still counts until midnight
+    while (set[dayOf(d)]) { n++; d.setDate(d.getDate() - 1); }
+    return n;
+  }
+  function arenaPrefs() {
+    try { if (window.HexArena && HexArena.prefs) { var p = HexArena.prefs(); if (p) return p; } } catch (e) { /* not ready */ }
+    var a = lsGet(ARENA_KEY, null); return a && typeof a === 'object' ? a : null;
+  }
+  /* write into the Arena's settings: through its live object when it is running (so its next save keeps the change), else into storage */
+  function patchArenaCfg(patch) {
+    var live = null; try { live = window.HexArena && HexArena.prefs ? HexArena.prefs() : null; } catch (e) { live = null; }
+    var p = live || lsGet(ARENA_KEY, {}) || {}; p.cfg = p.cfg || {};
+    for (var k in patch) p.cfg[k] = patch[k];
+    lsSet(ARENA_KEY, p);
+  }
+  function profile() {
+    var pr = lsGet(PROF_KEY, {}) || {}, a = arenaPrefs() || {}, pc = practice();
+    var an = a.cfg && a.cfg.name && a.cfg.name !== 'Player' ? String(a.cfg.name) : '';
+    return { name: pr.name || an, seen: !!pr.seen, rating: typeof a.rating === 'number' ? a.rating : null, rated: a.rated || 0, wins: a.wins || 0, losses: a.losses || 0,
+      streakDays: streakDays(), drillsToday: pc.drills[today()] || 0, goal: pc.goal };
+  }
+  function setName(name) {
+    name = String(name || '').trim().slice(0, 30);
+    var pr = lsGet(PROF_KEY, {}) || {}; pr.name = name; pr.seen = true; lsSet(PROF_KEY, pr);
+    if (name) patchArenaCfg({ name: name });
+    paintProfile();
+  }
+
+  /* ---------- shell: sidebar profile, sound, collapse, toasts ---------- */
+  var SHELL_KEY = 'hexdojo.shell.v1', shell = lsGet(SHELL_KEY, {}) || {};
+  function saveShell() { lsSet(SHELL_KEY, shell); }
+  var SVGI = function (p) { return '<svg class="ico" viewBox="0 0 24 24" aria-hidden="true" fill="none" stroke="currentColor" stroke-width="1.6" stroke-linecap="round" stroke-linejoin="round">' + p + '</svg>'; };
+  var I_SND = SVGI('<path d="M4 9.5h3.5L12 6v12l-4.5-3.5H4z"/><path d="M15.5 9.5a3.5 3.5 0 0 1 0 5"/><path d="M18 7a7 7 0 0 1 0 10"/>');
+  var I_MUTE = SVGI('<path d="M4 9.5h3.5L12 6v12l-4.5-3.5H4z"/><path d="M16 10l4 4M20 10l-4 4"/>');
+  var I_COL = '<svg class="ico collapse-ico" viewBox="0 0 24 24" aria-hidden="true" fill="none" stroke="currentColor" stroke-width="1.6" stroke-linecap="round" stroke-linejoin="round"><path d="M14.5 7l-5 5 5 5"/></svg>';
+  var profSig = '', editingName = false;
+  function soundOn() { try { return window.HexSfx ? HexSfx.enabled() : null; } catch (e) { return null; } }
+  function paintProfile(force) {
+    var foot = $('#sidefoot'), top = $('#topx'); if (!foot) return;
+    var p = profile(), snd = soundOn(), sig = JSON.stringify([p, snd, editingName, !!shell.collapsed]);
+    if (!force && sig === profSig) return; profSig = sig;
+    var nm = p.name || 'Player', bits = [];
+    bits.push(p.rated ? 'Rating ' + p.rating : 'Unrated');
+    if (p.streakDays) bits.push(p.streakDays + '-day streak');
+    var sndBtn = snd === null ? '' : '<button class="side-btn" data-sh="sound" title="' + (snd ? 'Sound on: click to mute' : 'Sound off: click to turn on') + '" aria-pressed="' + (snd ? 'true' : 'false') + '">' + (snd ? I_SND : I_MUTE) + '<span>' + (snd ? 'Sound' : 'Muted') + '</span></button>';
+    foot.innerHTML = (editingName ? '<form class="pf-edit" data-sh="nameform"><input type="text" maxlength="30" aria-label="Your name" value="' + esc(p.name) + '" placeholder="Your name"><button class="btn small" type="submit">Save</button></form>' :
+      '<button class="pf" data-sh="name" title="' + esc(nm) + ' &middot; ' + esc(bits.join(', ')) + ' (click to change your name)"><span class="pf-av" aria-hidden="true">' + esc(nm.charAt(0).toUpperCase()) + '</span><span class="pf-t"><b>' + esc(nm) + '</b><span>' + esc(bits.join(' · ')) + '</span></span></button>') +
+      '<div class="side-tools">' + sndBtn + '<button class="side-btn" data-sh="collapse" title="' + (shell.collapsed ? 'Expand sidebar' : 'Collapse sidebar') + '" aria-expanded="' + (shell.collapsed ? 'false' : 'true') + '">' + I_COL + '<span>' + (shell.collapsed ? 'Expand' : 'Collapse') + '</span></button></div>';
+    if (top) top.innerHTML = (p.streakDays ? '<span title="Days in a row with practice"><span class="streak-dot">&#9670;</span> ' + p.streakDays + '</span>' : '') + (snd === null ? '' : '<button class="side-btn" data-sh="sound" title="' + (snd ? 'Mute' : 'Sound on') + '" aria-pressed="' + (snd ? 'true' : 'false') + '">' + (snd ? I_SND : I_MUTE) + '</button>');
+    var f = foot.querySelector('form');
+    if (f) { var inp = f.querySelector('input'); inp.focus(); inp.select();
+      f.onsubmit = function (e) { e.preventDefault(); editingName = false; setName(inp.value); toast(inp.value.trim() ? 'Saved. Hello, ' + inp.value.trim() + '.' : 'Name cleared.'); };
+      inp.onkeydown = function (e) { if (e.key === 'Escape') { editingName = false; paintProfile(true); } };
+      inp.onblur = function () { setTimeout(function () { if (editingName && !foot.contains(document.activeElement)) { editingName = false; paintProfile(true); } }, 120); };
+    }
+  }
+  function shellClick(e) {
+    var b = e.target.closest && e.target.closest('[data-sh]'); if (!b || b.tagName === 'FORM') return;
+    var a = b.getAttribute('data-sh');
+    if (a === 'sound' && window.HexSfx) { var on = !HexSfx.enabled(); HexSfx.setEnabled(on); if (on) HexSfx.play('click'); toast(on ? 'Sound on' : 'Sound off'); paintProfile(true); }
+    else if (a === 'collapse') { shell.collapsed = !shell.collapsed; saveShell(); document.body.classList.toggle('side-collapsed', !!shell.collapsed); paintProfile(true); }
+    else if (a === 'name') { if (shell.collapsed) { shell.collapsed = false; saveShell(); document.body.classList.remove('side-collapsed'); } editingName = true; paintProfile(true); }
+  }
+  function toast(msg, ms) {
+    var host = $('#toasts'); if (!host) return;
+    var t = el('div', 'toast', esc(msg)); host.appendChild(t);
+    while (host.children.length > 3) host.removeChild(host.firstChild);
+    setTimeout(function () { t.classList.add('out'); setTimeout(function () { if (t.parentNode) t.parentNode.removeChild(t); }, 260); }, ms || 2600);
+  }
+
+  /* ---------- first-run welcome (a small card above the page, not a modal) ---------- */
+  function paintWelcome() {
+    var host = $('#welcome'); if (!host) return;
+    var pr = lsGet(PROF_KEY, null);
+    if (pr && pr.seen) { host.innerHTML = ''; return; }
+    host.innerHTML = '<div class="card welcome" role="region" aria-label="Welcome"><div class="wl-t"><h2>Welcome to Hex Dojo</h2><p class="muted">Two players, one board, no draws. Connect your two edges before your opponent connects theirs.</p></div>' +
+      '<div class="wl-f"><label class="f">What should the bots call you?<input type="text" id="wl-name" maxlength="30" placeholder="Your name" aria-label="Your name" autocomplete="nickname"></label>' +
+      '</div><div class="wl-b"><button class="btn primary" data-wl="play">Play your first game</button><button class="btn" data-wl="learn">Learn the rules in 2 minutes</button><button class="btn ghost" data-wl="skip">Not now</button></div></div>';
+    var inp = $('#wl-name');
+    var go = function (a) {
+      setName(inp.value); host.innerHTML = '';
+      if (a === 'play') show('arena', { rematch: true, config: { mode: 'coach' } });
+      else if (a === 'learn') { curLesson = 0; show('learn', { lesson: 0 }); }
+      if (inp.value.trim()) toast('Nice to meet you, ' + inp.value.trim() + '.');
+    };
+    host.querySelectorAll('[data-wl]').forEach(function (b) { b.onclick = function () { go(b.getAttribute('data-wl')); }; });
+    inp.onkeydown = function (e) { if (e.key === 'Enter') go('play'); else if (e.key === 'Escape') go('skip'); };
+  }
 
   /* ---------- board drawing: see board.js ---------- */
   var boardSVG = HexBoard.svg, mountBoard = HexBoard.mount, specBoard = HexBoard.specBoard;
@@ -102,35 +217,61 @@
   /* ---------- tabs ---------- */
   /* Tabs come from the nav buttons the build writes. A module can own a tab by registering
      window.DojoViews[tab] = { init(sectionEl, api), refresh(sectionEl, api), leave() }  (see docs/CONTRACTS.md). */
-  var tabs = [], inited = {}, current = null;
+  var tabs = [], inited = {}, current = null, scrollMem = {}, LABEL = { arena: 'Play', review: 'Review', learn: 'Learn', drills: 'Drills', replay: 'Replay' };
   window.DojoViews = window.DojoViews || {};
-  function show(tab, arg) {
-    if (current && current !== tab && window.DojoViews[current] && window.DojoViews[current].leave) window.DojoViews[current].leave();
+  /* Tab changes push a history entry (Back returns to the previous tab); the first view and hash-driven views do not.
+     A hash that already starts with "<tab>=" (e.g. #review=..., #join=...) belongs to the view and is left alone.
+     Scroll position is remembered per tab for the session and restored when you come back without an argument. */
+  function show(tab, arg, opts) {
+    opts = opts || {};
+    if (tabs.indexOf(tab) < 0) tab = tabs.indexOf('arena') >= 0 ? 'arena' : tabs[0];
+    var prev = current;
+    if (prev) scrollMem[prev] = window.scrollY || 0;
+    if (prev && prev !== tab && window.DojoViews[prev] && window.DojoViews[prev].leave) window.DojoViews[prev].leave();
     tabs.forEach(function (t) {
       $('#tab-' + t).classList.toggle('on', t === tab);
-      $('nav.tabs button[data-tab="' + t + '"]').setAttribute('aria-selected', t === tab ? 'true' : 'false');
+      var nb = $('nav.tabs button[data-tab="' + t + '"]'); nb.setAttribute('aria-selected', t === tab ? 'true' : 'false');
+      if (t === tab) nb.setAttribute('aria-current', 'page'); else nb.removeAttribute('aria-current');
     });
     var V = window.DojoViews[tab], sec = $('#tab-' + tab);
-    if (V) { if (!inited[tab]) { inited[tab] = true; V.init(sec, API, arg); } else if (V.refresh) V.refresh(sec, API, arg); }
-    else if (!inited[tab]) { inited[tab] = true; INIT[tab](); } else if (REFRESH[tab]) REFRESH[tab]();
+    try {
+      if (V) { if (!inited[tab]) { inited[tab] = true; V.init(sec, API, arg); } else if (V.refresh) V.refresh(sec, API, arg); }
+      else if (!inited[tab]) { inited[tab] = true; INIT[tab](arg); } else if (REFRESH[tab]) REFRESH[tab](arg);
+    } catch (err) {
+      if (window.console) console.error('Hex Dojo: view ' + tab + ' failed', err);
+      sec.innerHTML = '<div class="card"><h2>Something went wrong here</h2><p class="muted">This view hit an error. Your saved games and progress are safe.</p><button class="btn primary" onclick="location.reload()">Reload</button></div>';
+    }
     current = tab;
-    try { history.replaceState(null, '', '#' + tab); } catch (e) { /* file:// may refuse; harmless */ }
-    window.scrollTo(0, 0);
+    if (shell.last !== tab) { shell.last = tab; saveShell(); }
+    var h = (location.hash || '').slice(1);
+    if (!opts.noHistory && h !== tab && h.indexOf(tab + '=') !== 0) {
+      try { if (!prev || opts.replace) history.replaceState(null, '', '#' + tab); else history.pushState(null, '', '#' + tab); } catch (e) { /* file:// may refuse; harmless */ }
+    }
+    var y = !arg && prev !== tab && scrollMem[tab] ? scrollMem[tab] : 0;
+    if (prev === tab && !arg) y = window.scrollY || 0;
+    window.scrollTo(0, y);
+    if (y) requestAnimationFrame(function () { window.scrollTo(0, y); });
+    try { document.title = (LABEL[tab] || tab) + ' · Hex Dojo'; } catch (e) { /* ignore */ }
+    paintProfile();
   }
   var INIT = {}, REFRESH = {};
-  var API = { show: function (t, a) { show(t, a); }, load: function () { return load(); }, save: function () { save(); }, el: el, esc: esc, data: D };
+  var API = { show: function (t, a) { show(t, a); }, load: function () { return load(); }, save: function () { save(); }, el: el, esc: esc, data: D,
+    toast: function (m, ms) { toast(m, ms); }, profile: function () { return profile(); }, practised: function (k) { return markPractised(k); } };
 
   /* ---------- LEARN ---------- */
   var curLesson = 0;
-  INIT.learn = function () { renderLearn(); };
-  REFRESH.learn = function () { renderLearn(); };
+  function learnArg(arg) { if (arg && typeof arg.lesson === 'number' && D.lessons[arg.lesson]) curLesson = arg.lesson; renderLearn(); if (arg && typeof arg.lesson === 'number') setTimeout(function () { var b = $('#lesson'); if (b) b.scrollIntoView({ block: 'start' }); }, 0); }
+  INIT.learn = learnArg;
+  REFRESH.learn = learnArg;
+  /* "Try it in a game": a coached game on 5x5, the gentlest real game */
+  function tryInGame() { patchArenaCfg({ mode: 'coach', size: 5 }); show('arena', { rematch: true, config: { mode: 'coach', size: 5 } }); }
   function renderLearn() {
     var m = load(), host = $('#tab-learn'), L = D.lessons;
     var doneN = L.filter(function (x) { return m.lessons[x.id]; }).length;
     var solved = D.drills.filter(function (d) { return m.drills[d.id] && m.drills[d.id].solved; }).length;
     host.innerHTML = '<div class="card"><h2>Today\'s session</h2><p class="muted">Twenty focused minutes beat two unfocused hours. Work left to right.</p>' +
       '<div class="plan"><button data-go="learn"><b>1. One lesson</b><span>' + doneN + ' of ' + L.length + ' done</span></button>' +
-      '<button data-go="drills"><b>2. Five drills</b><span>' + solved + ' of ' + D.drills.length + ' solved; misses return</span></button>' +
+      '<button data-go="drills"><b>2. Five drills</b><span>' + Math.min(profile().drillsToday, profile().goal) + ' of ' + profile().goal + ' today &middot; ' + solved + ' of ' + D.drills.length + ' solved</span></button>' +
       '<button data-go="replay"><b>3. Guess the expert</b><span>' + (D.games.length ? D.games.length + ' annotated games' : 'games not loaded yet') + '</span></button>' +
       '<button data-go="arena"><b>4. One game</b><span>ask the seven questions each move</span></button></div></div>' +
       '<div class="grid" style="margin-top:24px"><div class="card" id="lesson"></div><div class="card"><h3>Lessons</h3><div class="list" id="lessonlist"></div></div></div>';
@@ -145,14 +286,24 @@
     box.innerHTML = '<p class="small muted" style="margin:0 0 4px">Lesson ' + (curLesson + 1) + ' of ' + L.length + '</p><h2>' + esc(ls.title) + '</h2>' +
       '<div>' + ls.body + '</div><h3 style="margin-top:10px">Try it</h3><div id="lessonpz"></div><div id="lessonnext"></div>';
     PuzzleView($('#lessonpz'), ls.puzzle, function () {
-      m.lessons[ls.id] = true; save();
-      var nx = $('#lessonnext');
+      var firstTime = !m.lessons[ls.id];
+      m.lessons[ls.id] = true; save(); markPractised('lesson');
+      var nx = $('#lessonnext'), last = curLesson >= L.length - 1;
       nx.innerHTML = '<div class="fb"><b class="t">Take away</b>' + ls.takeaway + '</div>';
-      var row = el('div', 'row'); row.style.marginTop = '10px';
-      if (curLesson < L.length - 1) { var b = el('button', 'btn primary', 'Next lesson'); b.onclick = function () { curLesson++; renderLearn(); window.scrollTo(0, 0); }; row.appendChild(b); }
-      var d = el('button', 'btn', 'Practise in Drills'); d.onclick = function () { show('drills'); }; row.appendChild(d);
+      var row = el('div', 'row'); row.style.marginTop = '12px';
+      if (!last) {
+        var b = el('button', 'btn primary', 'Next lesson: ' + esc(L[curLesson + 1].title) + ' &rsaquo;');
+        b.onclick = function () { curLesson++; renderLearn(); var lb = $('#lesson'); if (lb) lb.scrollIntoView({ block: 'start' }); };
+        row.appendChild(b);
+      }
+      var g = el('button', last ? 'btn primary' : 'btn', 'Try it in a game'); g.title = 'A coached game on a small 5 x 5 board'; g.onclick = tryInGame; row.appendChild(g);
+      var d = el('button', 'btn ghost', 'Practise in Drills'); d.onclick = function () { show('drills'); }; row.appendChild(d);
       nx.appendChild(row);
+      if (last && firstTime && L.every(function (x) { return m.lessons[x.id]; })) { if (window.HexSfx) HexSfx.play('good'); toast('All lessons done. Time to play.'); }
+      var fb = nx.querySelector('.row button'); if (fb) { fb.focus({ preventScroll: true }); }
+      nx.scrollIntoView({ behavior: 'smooth', block: 'nearest' });
     });
+    if (box.getBoundingClientRect().top < 0) box.scrollIntoView({ block: 'start' });
   }
 
   /* ---------- DRILLS ---------- */
@@ -177,12 +328,20 @@
     return exclude || 0;
   }
   INIT.drills = function () { curDrill = pickNext(-1); renderDrills(); };
+  REFRESH.drills = function () { var g = $('#goalbox'); if (g) g.outerHTML = goalHTML(); };
+  function goalHTML(pop) {
+    var p = profile(), n = p.drillsToday, goal = p.goal, f = Math.min(1, n / goal), c = 2 * Math.PI * 15, done = n >= goal;
+    return '<div class="goal' + (done ? ' done' : '') + '" id="goalbox"' + (pop ? '' : ' style="animation:none"') + '><svg class="goal-ring" viewBox="0 0 36 36" aria-hidden="true"' + (pop ? '' : ' style="animation:none"') + '><circle class="gr-bg" cx="18" cy="18" r="15"/>' +
+      '<circle class="gr-fg" cx="18" cy="18" r="15" stroke-dasharray="' + c.toFixed(2) + '" stroke-dashoffset="' + (c * (1 - f)).toFixed(2) + '" transform="rotate(-90 18 18)"/></svg>' +
+      '<div><b>' + (done ? 'Daily goal reached' : Math.min(n, goal) + ' of ' + goal + ' drills today') + '</b><span>' + (done ? n + ' drills today' + (p.streakDays > 1 ? ', ' + p.streakDays + '-day streak' : '') + '. Extra ones still count.' : (p.streakDays ? p.streakDays + '-day streak. ' : '') + 'Press Enter for the next drill.') + '</span></div></div>';
+  }
+  function nextDrill() { curDrill = pickNext(curDrill); renderDrills(); window.scrollTo(0, 0); }
   function renderDrills() {
     var m = load(), host = $('#tab-drills'), d = D.drills[curDrill];
     var solved = D.drills.filter(function (x) { return m.drills[x.id] && m.drills[x.id].solved; }).length;
     host.innerHTML = '<div class="grid"><div class="card"><p class="small muted" style="margin:0 0 4px">Drill ' + (curDrill + 1) + ' &middot; ' + esc(d.tier) + '</p><h2>' + esc(d.title) + '</h2><div id="drillpz"></div><div class="row" style="margin-top:12px"><button class="btn primary" id="nextdrill">Next drill</button><span class="small muted" id="whynext"></span></div></div>' +
       '<div><div class="card"><div class="stats"><div><b>' + m.score + '</b><span>score</span></div><div><b>' + m.streak + '</b><span>streak</span></div><div><b>' + m.best + '</b><span>best streak</span></div><div><b>' + solved + '/' + D.drills.length + '</b><span>solved</span></div></div>' +
-      '<div class="bar" style="margin-top:14px"><i style="width:' + Math.round(100 * solved / D.drills.length) + '%"></i></div>' +
+      '<div class="bar" style="margin-top:14px"><i style="width:' + Math.round(100 * solved / D.drills.length) + '%"></i></div>' + goalHTML() +
       '<p class="small muted" style="margin-bottom:0">First try +10, second +5, later +2. A missed drill comes back after two others; solved drills return at growing intervals.</p></div>' +
       '<div class="card"><h3>All drills</h3><div id="chips"></div><div class="row" style="margin-top:12px"><button class="btn danger" id="resetdrills">Reset progress</button></div></div></div></div>';
     var chips = $('#chips'), lastTier = null, box = null;
@@ -204,12 +363,16 @@
         else { m.score += tries === 1 ? 5 : 2; m.streak = 0; r.misses++; r.box = 0; r.due = m.tick + 2; }
       }
       save(); drillDone = true;
+      var before = profile().drillsToday, pc = markPractised('drill'), after = pc.drills[today()] || 0;
+      var gb = $('#goalbox'); if (gb) gb.outerHTML = goalHTML(before < pc.goal && after >= pc.goal);
+      if (before < pc.goal && after >= pc.goal) { if (window.HexSfx) HexSfx.play('good'); toast('Daily goal reached: ' + pc.goal + ' drills. See you tomorrow.', 3600); }
       var keep = host.querySelector('#drillpz'), nextBtn = $('#nextdrill');
       $('#whynext').textContent = first ? 'Streak ' + m.streak + '. This one returns later for review.' : 'This one will come back after two more drills.';
       host.querySelector('.stats').innerHTML = '<div><b>' + m.score + '</b><span>score</span></div><div><b>' + m.streak + '</b><span>streak</span></div><div><b>' + m.best + '</b><span>best streak</span></div><div><b>' + D.drills.filter(function (x) { return m.drills[x.id] && m.drills[x.id].solved; }).length + '/' + D.drills.length + '</b><span>solved</span></div>';
       if (keep && nextBtn) nextBtn.focus();
     });
-    $('#nextdrill').onclick = function () { curDrill = pickNext(curDrill); renderDrills(); window.scrollTo(0, 0); };
+    $('#nextdrill').onclick = nextDrill;
+    $('#nextdrill').title = 'Next drill (Enter)';
     $('#resetdrills').onclick = function () {
       if (!window.confirm('Reset score, streak and all drill and lesson progress?')) return;
       mem = { drills: {}, lessons: {}, score: 0, streak: 0, best: 0, tick: 0 }; save(); curDrill = 0; renderDrills();
@@ -438,18 +601,50 @@
   }
 
   /* ---------- boot ---------- */
+  function onKey(e) {
+    if (e.defaultPrevented || e.altKey || e.ctrlKey || e.metaKey) return;
+    var t = e.target, tag = t && t.tagName, typing = tag === 'INPUT' || tag === 'TEXTAREA' || tag === 'SELECT' || (t && t.isContentEditable);
+    if (typing) return;
+    var dlg = $('#coachdlg');
+    if (dlg && dlg.open) return;   /* the dialog handles Escape itself */
+    if (current === 'drills' && drillDone && (e.key === 'Enter' || e.key === 'n') && tag !== 'BUTTON' && tag !== 'A') { e.preventDefault(); nextDrill(); return; }
+  }
   document.addEventListener('DOMContentLoaded', function () {
-    document.querySelectorAll('nav.tabs button').forEach(function (b) { tabs.push(b.getAttribute('data-tab')); b.onclick = function () { show(b.getAttribute('data-tab')); }; });
+    document.querySelectorAll('nav.tabs button').forEach(function (b) {
+      tabs.push(b.getAttribute('data-tab'));
+      b.onclick = function () { var t = b.getAttribute('data-tab'); if (t === current) window.scrollTo({ top: 0, behavior: 'smooth' }); else show(t); };
+    });
+    var wide = window.matchMedia ? window.matchMedia('(min-width: 960px)') : null;
+    var syncWide = function () { document.body.classList.toggle('has-sidenav', !!(wide && wide.matches)); };
+    syncWide(); if (wide) { if (wide.addEventListener) wide.addEventListener('change', syncWide); else if (wide.addListener) wide.addListener(syncWide); }
+    document.body.classList.toggle('side-collapsed', !!shell.collapsed);
     $('#fab').onclick = openCoach;
+    document.querySelectorAll('[data-coach]').forEach(function (b) { b.onclick = openCoach; });
+    document.querySelectorAll('a.brand').forEach(function (a) { a.onclick = function (e) { e.preventDefault(); show(tabs.indexOf('arena') >= 0 ? 'arena' : tabs[0]); }; });
     $('#coachclose').onclick = function () { $('#coachdlg').close(); };
     $('#coachdlg').addEventListener('click', function (e) { if (e.target === this) this.close(); });
+    $('#sidefoot').addEventListener('click', shellClick); $('#topx').addEventListener('click', shellClick);
+    document.addEventListener('keydown', onKey);
     window.addEventListener('hashchange', function () {
       var h = (location.hash || '').slice(1);
       if (h.indexOf('join=') === 0) { location.reload(); return; }   /* the Arena reads #join= on load */
-      if (tabs.indexOf(h) >= 0 && h !== current) show(h);
+      if (tabs.indexOf(h) >= 0 && h !== current) show(h, null, { noHistory: true });
     });
-    var start = (location.hash || '').slice(1);
-    show(tabs.indexOf(start) >= 0 ? start : (tabs.indexOf('arena') >= 0 ? 'arena' : 'learn'));
+    /* profile changes made elsewhere (a finished game, another tab) show up without a reload */
+    window.addEventListener('focus', function () { paintProfile(); });
+    window.addEventListener('storage', function () { paintProfile(); });
+    window.addEventListener('hexdojo:profile', function () { paintProfile(); });
+    setInterval(function () { if (!document.hidden) paintProfile(); }, 5000);
+    var start = (location.hash || '').slice(1), first;
+    if (start.indexOf('join=') === 0) first = 'arena';
+    else if (start.indexOf('review=') === 0) first = 'review';
+    else if (tabs.indexOf(start) >= 0) first = start;
+    else if (shell.last && tabs.indexOf(shell.last) >= 0) first = shell.last;
+    else first = tabs.indexOf('arena') >= 0 ? 'arena' : 'learn';
+    paintWelcome();
+    show(first);
+    paintProfile(true);
   });
-  window.HexDojo = { boardSVG: boardSVG, Runner: Runner, show: show, api: API };
+  window.HexDojo = { boardSVG: boardSVG, Runner: Runner, show: show, api: API, toast: toast, profile: profile, setName: setName, practised: markPractised,
+    refreshProfile: function () { paintProfile(true); } };
 })();

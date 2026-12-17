@@ -15,12 +15,23 @@ const SRC = path.join(ROOT, 'src');
 const DIST = path.join(ROOT, 'dist');
 const PUB = path.join(ROOT, 'public');
 
-const MODULES = ['core.js', 'board.js', 'engine.js', 'net.js', 'sfx.js', 'persona.js', 'app.js', 'arena.js', 'review.js'];
+const MODULES = ['core.js', 'board.js', 'engine.js', 'net.js', 'sfx.js', 'persona.js', 'fx.js', 'app.js', 'arena.js', 'review.js'];
 const WORKER_MODULES = ['core.js', 'engine.js'];
-const STYLES = ['style.css', 'arena.css', 'review.css'];
+const STYLES = ['style.css', 'fx.css', 'arena.css', 'review.css'];
 // [id, label]; a tab is shown only if its module exists (or it is one of app.js's own tabs)
-const TABS = [['arena', 'Arena', 'arena.js'], ['review', 'Review', 'review.js'], ['learn', 'Learn'], ['drills', 'Drills'], ['replay', 'Replay']];
-// The coach card is not a tab: it opens as a dialog from a quiet link at the right of the header (#fab).
+const TABS = [['arena', 'Play', 'arena.js'], ['review', 'Review', 'review.js'], ['learn', 'Learn'], ['drills', 'Drills'], ['replay', 'Replay']];
+// The coach card is not a tab: it opens as a dialog from the sidebar link (#fab) or the phone header link (.fab-m).
+// Shell: desktop (>= 960px) = slim left sidebar (aside.side); phones/tablets = top bar + the same nav as a bottom tab bar.
+const ICONS = {
+  arena: '<path d="M12 3.2l7.6 4.4v8.8L12 20.8l-7.6-4.4V7.6z"/><path d="M10.3 9.2l4.4 2.8-4.4 2.8z"/>',
+  review: '<path d="M4 19.5h16"/><path d="M5 15.5l4-4.8 3.6 2.6L19 6.5"/>',
+  learn: '<path d="M4 5.8c2.6-1 5.4-.9 8 .7 2.6-1.6 5.4-1.7 8-.7v12.6c-2.6-1-5.4-.9-8 .7-2.6-1.6-5.4-1.7-8-.7z"/><path d="M12 6.5v12.8"/>',
+  drills: '<circle cx="12" cy="12" r="8"/><circle cx="12" cy="12" r="4.2"/><circle cx="12" cy="12" r=".9" fill="currentColor"/>',
+  replay: '<path d="M4.5 12a7.5 7.5 0 1 0 2.3-5.4"/><path d="M4.5 4.5v4h4"/><path d="M10.6 9.4l4 2.6-4 2.6z"/>',
+  coach: '<rect x="5" y="3.5" width="14" height="17" rx="2"/><path d="M8.5 8h7M8.5 11.5h7M8.5 15h4"/>'
+};
+const ico = (k) => '<svg class="ico" viewBox="0 0 24 24" aria-hidden="true" fill="none" stroke="currentColor" stroke-width="1.6" stroke-linecap="round" stroke-linejoin="round">' + ICONS[k] + '</svg>';
+const LOGO = '<svg viewBox="0 0 26 26" aria-hidden="true"><polygon points="13,1 23.4,7 23.4,19 13,25 2.6,19 2.6,7" fill="var(--red)"/><polygon points="13,8 17.3,10.5 17.3,15.5 13,18 8.7,15.5 8.7,10.5" fill="var(--blue)"/></svg>';
 
 const Core = require(path.join(SRC, 'core.js'));
 const { verifyAll } = require(path.join(SRC, 'verify.js'));
@@ -81,12 +92,21 @@ ${css}
 </style>
 </head>
 <body>
+<a class="skip" href="#main">Skip to content</a>
+<aside class="side" id="side" aria-label="Main navigation">
+  <a class="brand" href="#arena" title="Hex Dojo">${LOGO}<span class="brand-name lbl">Hex Dojo</span></a>
+  <nav class="tabs" role="tablist" aria-label="Sections">${tabs.map(t => `<button role="tab" data-tab="${t[0]}" aria-selected="false" title="${t[1]}">${ico(t[0])}<span class="lbl">${t[1]}</span></button>`).join('')}</nav>
+  <button class="fab" id="fab" type="button" title="Seven questions and cheat sheet">${ico('coach')}<span class="lbl">Coach card</span></button>
+  <div class="side-foot" id="sidefoot"></div>
+</aside>
 <header class="top"><div class="top-in">
-  <div class="brand"><svg viewBox="0 0 26 26" aria-hidden="true"><polygon points="13,1 23.4,7 23.4,19 13,25 2.6,19 2.6,7" fill="var(--red)"/><polygon points="13,8 17.3,10.5 17.3,15.5 13,18 8.7,15.5 8.7,10.5" fill="var(--blue)"/></svg><span class="brand-name">Hex Dojo</span></div>
-  <nav class="tabs" role="tablist">${tabs.map(t => `<button role="tab" data-tab="${t[0]}" aria-selected="false">${t[1]}</button>`).join('')}</nav>
-  <button class="fab" id="fab" type="button" title="Seven questions and cheat sheet">Coach card</button>
+  <a class="brand" href="#arena">${LOGO}<span class="brand-name">Hex Dojo</span></a>
+  <span class="top-sp"></span><div class="top-x" id="topx"></div>
+  <button class="fab-m" type="button" data-coach title="Seven questions and cheat sheet">Coach card</button>
 </div></header>
-<main>
+<div class="toasts" id="toasts" role="status" aria-live="polite"></div>
+<main id="main" tabindex="-1">
+<div id="welcome"></div>
 ${tabs.map(t => `<section class="tab" id="tab-${t[0]}" role="tabpanel"></section>`).join('\n')}
 <noscript><div class="card">Hex Dojo needs JavaScript.</div></noscript>
 </main>

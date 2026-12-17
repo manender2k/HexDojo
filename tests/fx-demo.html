@@ -1,0 +1,91 @@
+<!doctype html>
+<html lang="en">
+<head>
+<meta charset="utf-8">
+<meta name="viewport" content="width=device-width, initial-scale=1">
+<title>HexFx demo</title>
+<link rel="stylesheet" href="../src/style.css">
+<link rel="stylesheet" href="../src/fx.css">
+<style>
+  body { padding: 20px; }
+  .wrap { max-width: 900px; margin: 0 auto; }
+  h1 { font-family: var(--serif); font-weight: 500; font-size: 1.6rem; margin: 0 0 4px; }
+  .bar { display: flex; flex-wrap: wrap; gap: 6px; margin: 10px 0; }
+  .bar button { font: inherit; font-size: 14px; padding: 5px 11px; border: 1px solid var(--line); border-radius: 7px; background: var(--panel); color: var(--ink); cursor: pointer; }
+  .bar button:hover { border-color: var(--cell-line); }
+  .bar .lab { color: var(--muted); font-size: 13px; align-self: center; margin-right: 4px; min-width: 70px; }
+  .box { position: relative; margin-top: 8px; }
+  #log { color: var(--muted); font-size: 13px; min-height: 1.4em; }
+</style>
+</head>
+<body>
+<div class="wrap">
+  <h1>HexFx</h1>
+  <div id="log">Pick an effect.</div>
+  <div class="bar"><span class="lab">Endings</span>
+    <button data-a="victory">Victory</button><button data-a="flawless">Victory, flawless</button><button data-a="comeback">Victory, comeback</button>
+    <button data-a="victory-resign">Victory, no chain</button><button data-a="defeat">Defeat</button>
+  </div>
+  <div class="bar"><span class="lab">Moments</span>
+    <button data-a="brilliant">Brilliant</button><button data-a="m-comeback">Comeback</button><button data-a="turn-red">Turn: red</button><button data-a="turn-blue">Turn: blue</button><button data-a="swap">Swap</button>
+  </div>
+  <div class="bar"><span class="lab">Other</span>
+    <button data-a="ambient">Ambient on/off</button><button data-a="rerender">Re-render board</button><button data-a="cancel">Cancel</button>
+  </div>
+  <div class="box"><div id="board"></div></div>
+</div>
+<script src="../src/core.js"></script>
+<script src="../src/board.js"></script>
+<script src="../src/fx.js"></script>
+<script>
+(function () {
+  var C = HexCore, n = 7, host = document.getElementById('board'), log = document.getElementById('log');
+  var ix = function (c, r) { return r * n + c; };
+  // red joins top-bottom, the last move d4 closes it
+  var RED_WIN = { red: [[3,0],[3,1],[2,2],[2,3],[2,4],[1,5],[1,6],[5,3]], blue: [[1,2],[3,2],[4,2],[3,3],[0,4],[4,4],[2,5],[5,1],[1,1],[5,5]], last: [2,3] };
+  // blue joins left-right (the player, red, loses); last move d3
+  var BLUE_WIN = { blue: [[0,3],[1,3],[2,2],[3,2],[4,2],[5,1],[6,1],[1,5]], red: [[3,0],[3,1],[2,1],[1,2],[3,3],[4,3],[2,4],[5,4],[1,5 - 1],[4,5]], last: [3,2] };
+  var cur = null, amb = false;
+  function render(sp, extra) {
+    var b = new Int8Array(n * n);
+    (sp.red || []).forEach(function (p) { b[ix(p[0], p[1])] = 1; });
+    (sp.blue || []).forEach(function (p) { b[ix(p[0], p[1])] = 2; });
+    var w = C.winner ? C.winner(b, n) : 0, path = w ? C.winPath(b, n, w) : null;
+    var o = { cols: n, rows: n, board: b, edges: { top: 'red', bottom: 'red', left: 'blue', right: 'blue' }, path: path, last: sp.last ? ix(sp.last[0], sp.last[1]) : null, scale: 2.2 };
+    for (var k in extra || {}) o[k] = extra[k];
+    host.innerHTML = '<div class="boardwrap">' + HexBoard.svg(o) + '</div>';
+    cur = { sp: sp, b: b, w: w, path: path || [] };
+    return cur;
+  }
+  function t0() { return performance.now(); }
+  function run(name, p) { var s = t0(); log.textContent = name + ' running'; p.then(function () { log.textContent = name + ' resolved after ' + Math.round(t0() - s) + ' ms'; }); }
+  var A = {
+    victory: function (o) { HexFx.cancel(host); var g = render(RED_WIN); run('victory', HexFx.victory(host, Object.assign({ size: n, winPath: g.path, winner: 1, mover: 'you', last: ix(2, 3) }, o || {}))); },
+    flawless: function () { A.victory({ flawless: true }); },
+    comeback: function () { A.victory({ comeback: true }); },
+    'victory-resign': function () { HexFx.cancel(host); render(RED_WIN, { path: null }); run('victory (resign)', HexFx.victory(host, { size: n, winPath: [], winner: 1 })); },
+    defeat: function () { HexFx.cancel(host); var g = render(BLUE_WIN); var ls = []; for (var i = 0; i < n * n; i++) if (g.b[i] === 1) ls.push(i);
+      run('defeat', HexFx.defeat(host, { size: n, winPath: g.path, winner: 2, loserStones: ls, last: ix(3, 2) })); },
+    brilliant: function () { if (!cur) render(RED_WIN); run('brilliant', HexFx.moment(host, { kind: 'brilliant', cell: 'c4', size: n })); },
+    'm-comeback': function () { if (!cur) render(RED_WIN); run('comeback moment', HexFx.moment(host, { kind: 'comeback', cell: 'c4', colour: 1, size: n })); },
+    'turn-red': function () { if (!cur) render(RED_WIN); run('turn', HexFx.moment(host, { kind: 'turn', colour: 'red', size: n })); },
+    'turn-blue': function () { if (!cur) render(RED_WIN); run('turn', HexFx.moment(host, { kind: 'turn', colour: 2, size: n })); },
+    swap: function () {
+      HexFx.cancel(host);
+      render({ red: [[4,1]], last: [4,1] });
+      setTimeout(function () {
+        render({ blue: [[1,4]], last: [1,4] });     // after the swap the stone is blue on the mirrored cell
+        run('swap', HexFx.moment(host, { kind: 'swap', cell: 'e2', size: n }));
+      }, 500);
+    },
+    ambient: function () { amb = !amb; if (!cur) render({ red: [[3,3],[2,4]], blue: [[4,2]], last: [2,4] }); HexFx.ambient(host, { on: amb, toMove: 2 }); log.textContent = 'ambient ' + (amb ? 'on' : 'off'); },
+    rerender: function () { if (cur) render(cur.sp); log.textContent = 're-rendered'; },
+    cancel: function () { HexFx.cancel(host); amb = false; log.textContent = 'cancelled'; }
+  };
+  document.querySelectorAll('[data-a]').forEach(function (b) { b.addEventListener('click', function () { A[b.getAttribute('data-a')](); }); });
+  render(RED_WIN, { path: null });
+  window.__fxDemo = A;
+})();
+</script>
+</body>
+</html>

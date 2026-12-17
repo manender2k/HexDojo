@@ -103,3 +103,18 @@ HexPersona.say(level, event, ctx) -> string | null   // short line or null (rate
 //   ctx: { move, better, evalBot (0..1), ply, size, playerName }
 ```
 Arena calls both only if present (`window.HexSfx && ...`), so either module can be missing.
+
+## Flow hand-offs (added)
+- `api.show('review', { game, ply })`: open Review on a record, already positioned at `ply` (0 = start, N = final). Arena uses it when a finished game's move is clicked.
+- `api.show('arena', { rematch: true })`: open the Arena and immediately start a new game with the last settings. `api.show('arena', { setup: true })` opens the setup screen.
+- `body.ar-playing` is set while an Arena game screen is showing; `body.has-sidenav` when the app shell sidebar is visible (desktop). Layout code must not assume a full-width page.
+
+## fx.js -> `window.HexFx` (game-feel effects, loaded after board.js, before arena.js; CSS in fx.css)
+```js
+HexFx.victory(boardHostEl, { size, winPath:[idx], winner:1|2, mover:'you'|'opponent'|'red'|'blue', moves, flawless, comeback })  -> Promise (resolves when the main sequence ends)
+HexFx.defeat(boardHostEl,  { size, winPath:[idx], winner:1|2, loserStones:[idx], moves }) -> Promise
+HexFx.moment(boardHostEl,  { kind:'brilliant'|'comeback'|'turn'|'swap', cell, colour })    // small, non-blocking flourish
+HexFx.ambient(boardHostEl, { on: bool })    // gentle idle life while waiting for a move
+HexFx.cancel(boardHostEl)                    // stop everything on that board (new game, leaving)
+```
+All effects draw on an overlay positioned over the board SVG (use `HexBoard.geom` for cell centres), never block clicks, and respect prefers-reduced-motion.

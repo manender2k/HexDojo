@@ -23,6 +23,8 @@
   /* grade name and the classic annotation mark (only shown in the move list for the moves worth a second look) */
   var GRADE = { best: ['Best', ''], excellent: ['Excellent', ''], good: ['Good', ''], inaccuracy: ['Inaccuracy', '?!'], mistake: ['Mistake', '?'], blunder: ['Blunder', '??'], forced: ['Forced', ''], swap: ['Swap', ''] };
   var ICON = {
+    close: '<svg viewBox="0 0 20 20" width="16" height="16" aria-hidden="true"><path d="M5 5l10 10M15 5L5 15" stroke="currentColor" stroke-width="1.6" stroke-linecap="round"/></svg>',
+    menu: '<svg viewBox="0 0 20 20" width="18" height="18" aria-hidden="true"><path d="M4 6h12M4 10h12M4 14h12" stroke="currentColor" stroke-width="1.6" stroke-linecap="round"/></svg>',
     gear: '<svg viewBox="0 0 20 20" width="16" height="16" aria-hidden="true"><path d="M3 6h9M15 6h2M3 14h3M9 14h8" fill="none" stroke="currentColor" stroke-width="1.5" stroke-linecap="round"/><circle cx="13.5" cy="6" r="1.8" fill="none" stroke="currentColor" stroke-width="1.5"/><circle cx="7.5" cy="14" r="1.8" fill="none" stroke="currentColor" stroke-width="1.5"/></svg>'
   };
   var esc = function (s) { return String(s === undefined || s === null ? '' : s).replace(/&/g, '&amp;').replace(/</g, '&lt;').replace(/>/g, '&gt;').replace(/"/g, '&quot;'); };
@@ -68,9 +70,25 @@
     p.sound = !!p.sound; p.collapsed = !!p.collapsed; p.chat = p.chat !== false;
     p.streak = p.streak || 0; p.bestStreak = p.bestStreak || 0; p.beaten = p.beaten && typeof p.beaten === 'object' ? p.beaten : {};
     p.rating = typeof p.rating === 'number' ? p.rating : 1200; p.rated = p.rated || 0; p.wins = p.wins || 0; p.losses = p.losses || 0;
+    p.last = p.last && typeof p.last === 'object' ? p.last : null; p.played = p.played || 0;
+    var pn = profName(); if (pn && (!p.cfg.name || p.cfg.name === 'Player')) p.cfg.name = pn;
     return p;
   }
+  function profName() { try { var pr = window.HexDojo && window.HexDojo.profile && window.HexDojo.profile(); return pr && pr.name ? String(pr.name).slice(0, 30) : ''; } catch (e) { return ''; } }
+  function toast(msg) { try { if (window.HexDojo && window.HexDojo.toast) { window.HexDojo.toast(msg); return true; } } catch (e) { /* ignore */ } return false; }
   function savePrefs() { try { localStorage.setItem(KEY, JSON.stringify(P)); } catch (e) { /* private mode */ } }
+  /* an unfinished Coach / pass & play game survives a reload or a trip to the setup screen */
+  var LIVE = 'hexdojo.arena.live.v1';
+  function saveLive() {
+    if (!G || G.over || !G.rec.moves.length || (G.mode !== 'coach' && G.mode !== 'local')) return;
+    try { localStorage.setItem(LIVE, JSON.stringify({ rec: G.rec, cfg: G.cfg, human: G.human, ms: [G.ms[1], G.ms[2]], fromPos: G.fromPos, startMoves: G.startMoves || null, t: Date.now() })); } catch (e) { /* ignore */ }
+  }
+  function clearLive() { try { localStorage.removeItem(LIVE); } catch (e) { /* ignore */ } }
+  function loadLive() {
+    try { var o = JSON.parse(localStorage.getItem(LIVE) || 'null'); return o && o.rec && Array.isArray(o.rec.moves) && o.rec.moves.length && !o.rec.result && o.cfg ? o : null; } catch (e) { return null; }
+  }
+  var LASTKEYS = ['mode', 'level', 'size', 'tc', 'customMin', 'customInc', 'colour', 'swap'];
+  function sameCfg(a, b) { return !!a && !!b && LASTKEYS.every(function (k) { return String(a[k]) === String(b[k]); }); }
   function loadGames() { try { var a = JSON.parse(localStorage.getItem(GAMES) || '[]'); return Array.isArray(a) ? a : []; } catch (e) { return []; } }
   function saveRecord(rec) {
     try {
@@ -215,11 +233,26 @@
     return G.human;
   }
 
+  function fxCall(name, a) {
+    var box = root && root.querySelector('#ar-board');
+    if (!window.HexFx || !window.HexFx[name] || !box) return null;
+    if (a && G && a.size === undefined) a.size = G.rec.size;
+    try { return window.HexFx[name](box, a); } catch (e) { return null; }
+  }
+  function ambient(on) {
+    if (!G) return;
+    var key = on ? 'on:' + G.rec.moves.length : 'off';
+    if (G.amb === key || (!on && G.amb === null)) return;
+    G.amb = key; var p = pos(); fxCall('ambient', { on: on, toMove: p.toMove, last: p.last ? idxOf(p.last, G.rec.size) : null });
+  }
   function newGame(cfg, opts) {
     opts = opts || {};
     engines();
-    if (G) { G.botTok++; G.thinkTok++; }
+    if (G) { G.botTok++; G.thinkTok++; fxCall('cancel'); }
     try { engBot.cancel(); engCoach.cancel(); } catch (e) { /* ignore */ }
+    sheet = null; helpOpen = false;
+    var L = opts.resume || null;
+    if (!L) clearLive();
     var mode = cfg.mode, clock = opts.clock !== undefined ? opts.clock : tcOf(cfg);
     if (mode === 'match' && !clock) clock = { initialMs: 180000, incrementMs: 2000 };
     var human = opts.human || (cfg.colour === 'blue' ? 2 : cfg.colour === 'random' ? (Math.random() < 0.5 ? 1 : 2) : 1);
@@ -234,18 +267,31 @@
       else p.name = mode === 'local' ? CAP[c] + ' player' : (mode === 'online' ? cfg.name || 'You' : 'You');
       players[NAME[c]] = p;
     });
-    var rec = { id: 'g_' + Date.now(), size: cfg.size, swap: !!cfg.swap, moves: (opts.moves || []).map(function (m) { return { m: m.m, by: m.by }; }),
+    var rec = { id: 'g_' + Date.now(), size: cfg.size, swap: !!cfg.swap, moves: (opts.moves || []).map(function (m) { return L ? Object.assign({}, m) : { m: m.m, by: m.by }; }),
       players: players, clock: clock, mode: mode, result: null, started: Date.now(), ended: null };
+    if (L) { rec.id = L.rec.id || rec.id; rec.started = L.rec.started || rec.started; }
     G = { cfg: Object.assign({}, cfg), mode: mode, rec: rec, human: human, seats: seats, level: cfg.level,
       clockOn: !!clock, ms: [0, clock ? clock.initialMs : 0, clock ? clock.initialMs : 0], inc: clock ? clock.incrementMs : 0, turnT0: now(), paused: false,
       snaps: {}, evals: {}, grades: {}, think: null, thinkPly: -1, thinkDone: false, thinkT0: 0, thinkMs: 1, thinkTok: 0, botTok: 0, botThinking: false,
-      fb: null, pend: null, botNote: '', hint: null, preview: null, fresh: -1, over: false, fromPos: !!opts.moves, resignArm: 0, flash: '', ratingDelta: null, lowWarned: {} };
+      fb: null, pend: null, botNote: '', hint: null, preview: null, fresh: -1, over: false, fromPos: L ? !!L.fromPos : !!opts.moves, resignArm: 0, newArm: 0, flash: '', ratingDelta: null, lowWarned: {},
+      startMoves: L ? L.startMoves : opts.moves ? opts.moves.slice() : null, amb: null };
+    if (L && clock && L.ms) { G.ms[1] = +L.ms[0] || G.ms[1]; G.ms[2] = +L.ms[1] || G.ms[2]; }
     G.snaps[rec.moves.length] = [0, G.ms[1], G.ms[2]];
+    if (!L && !opts.moves && mode !== 'online') {
+      P.last = {}; LASTKEYS.forEach(function (k) { P.last[k] = cfg[k]; }); P.played++;
+      P.cfg.mode = mode; savePrefs();
+    }
     view = 'game';
     renderGame();
     sfx('start');
     if (hasBot() && !opts.moves) { var gg = G; setTimeout(function () { if (G === gg && !G.over) say('greet'); }, 650); }
     nextTurn();
+  }
+  function resumeLive(L) {
+    L = L || loadLive(); if (!L) return;
+    var cfg = Object.assign({}, P.cfg, L.cfg);
+    newGame(cfg, { human: L.human, moves: L.rec.moves, clock: L.rec.clock || null, resume: L });
+    G.flash = 'Welcome back. Your game is where you left it.'; renderStatus();
   }
 
   /* ---------- moves ---------- */
@@ -275,11 +321,15 @@
     G.think = null; G.thinkPly = -1;
     if (src === 'human' && G.mode === 'online' && N && N.room) { try { N.room.send({ t: 'move', m: mv, ply: ply, clock: entry.clock, ms: entry.ms }); } catch (e) { G.flash = 'Could not send the move.'; } }
     var pi = mv === 'swap' ? -1 : idxOf(mv, n), pc = pi >= 0 ? pi % n : 0;
-    if (mv === 'swap') { sfx('swap'); if (src === 'human' && hasBot()) say('swapped', { by: 'player' }); }
+    if (mv === 'swap') {
+      sfx('swap'); if (src === 'human' && hasBot()) say('swapped', { by: 'player' });
+      var sw = C.parseCell(g.moves[0].m); if (sw) { var swc = C.cellName(sw.r, sw.c); setTimeout(function () { fxCall('moment', { kind: 'swap', cell: swc, colour: 2 }); }, 60); }
+    }
     else sfx(src === 'human' || G.mode === 'local' ? 'place' : 'placeOpp', { pitch: pc / Math.max(1, n - 1) });
     if (src === 'human') buzz('place');
     var w = C.winner(p.board, n);
     if (w) { end(w, 'connection'); return true; }
+    saveLive();
     nextTurn();
     if (pi >= 0) moveFx(p.board, n, pi, mover, src);
     return true;
@@ -313,6 +363,7 @@
     var brilliant = cls === 'best' && info.second !== null && info.bestWr - info.second > 0.12 && info.ply > 2;
     G.fb = { ply: info.ply, cls: cls, text: text, better: isBest ? null : info.best.cell, loss: loss, brilliant: brilliant,
       anim: brilliant || cls === 'best' ? 'ar-fl' : cls === 'mistake' || cls === 'blunder' ? 'ar-shake' : '' };
+    if (brilliant && mv && mv !== 'swap') { var bc = mv; setTimeout(function () { fxCall('moment', { kind: 'brilliant', cell: bc, colour: info.mover }); }, 200); }
     var gs = brilliant ? 'brilliant' : cls === 'best' || cls === 'excellent' ? 'good' : cls === 'mistake' || cls === 'blunder' ? cls : '';
     if (gs) setTimeout(function () { sfx(gs); if (gs === 'mistake' || gs === 'blunder') buzz('mistake'); }, 260);
     if (hasBot() && info.mover === G.human) {
@@ -335,6 +386,7 @@
     if (s === 'bot') botTurn();
     else if (s === 'human' && wantThink()) startThink();
     renderAll();
+    ambient(s === 'human' && !G.over);
   }
   function thinkMsFor(n) { return { 5: 1100, 7: 1600, 9: 2200, 11: 2800 }[n] || 2000; }
   function startThink(forHint) {
@@ -360,7 +412,8 @@
   function botTurn() {
     var tok = ++G.botTok, p = pos(), col = p.toMove, t0 = now(), ply = G.rec.moves.length;
     G.botThinking = true;
-    var delay = 350 + Math.random() * 450;
+    // a short, human pause; a little longer for the very first move so the player sees the empty board first
+    var delay = ply === 0 ? 900 : 350 + Math.random() * 450;
     var job;
     try {
       job = engBot.bestMove({ size: G.rec.size, board: Array.prototype.slice.call(p.board), toMove: col, level: G.level,
@@ -395,7 +448,7 @@
     if (typeof prev === 'number') {
       if (!insightsOn() && ev - prev > 0.25) return say('playerBlunder', ctx);
       if (!insightsOn() && ev - prev > 0.12) return say('playerMistake', ctx);
-      if (prev > 0.7 && ev < 0.4) { G.comebackSaid = true; return say('comeback', ctx); }
+      if (prev > 0.7 && ev < 0.4) { G.comebackSaid = true; var pl = C.parseCell(String(G.rec.moves.length > 1 ? G.rec.moves[G.rec.moves.length - 2].m : '')); fxCall('moment', { kind: 'comeback', cell: pl ? C.cellName(pl.c, pl.r) : null, colour: G.human }); return say('comeback', ctx); }
       if (prev < 0.6 && ev >= 0.7) return say('botStrong', ctx);
     }
     if (ev > 0.85 && !G.saidAhead) { G.saidAhead = true; return say('botAhead', ctx); }
@@ -467,6 +520,23 @@
       th.forEach(function (t) { var q = cxy(t); fxAdd('polygon', { points: hexPts(q[0], q[1], S * 0.96) }, 'ar-threat ' + NAME[col], 1700); });
       sfx('threat');
     }, 260);
+  }
+  /* low-time reminder: a thin line traces the board's outline in the mover's colour and shrinks with the clock */
+  function lowLine(col, r, la) {
+    var fx = root && root.querySelector('#ar-fx'); if (!fx || !G) return;
+    var el = fx.querySelector('.ar-lowline');
+    var on = col && (seatOf(col) === 'human') && r < la && r > 0;
+    if (!on) { if (el) el.style.display = 'none'; return; }
+    if (!el) {
+      var pts = window.HexBoard.outline ? window.HexBoard.outline(G.rec.size, G.rec.size) : null; if (!pts) return;
+      el = fxAdd('polyline', { points: pts.map(function (p) { return p[0].toFixed(1) + ',' + p[1].toFixed(1); }).join(' '), pathLength: '100' }, 'ar-lowline');
+      if (!el) return;
+    }
+    var cls = 'ar-lowline ' + NAME[col] + (r < 10000 ? ' ar-urgent' : '');
+    if (el.getAttribute('class') !== cls) el.setAttribute('class', cls);
+    el.style.display = '';
+    var f = Math.max(0, Math.min(1, r / la)) * 100;
+    el.setAttribute('stroke-dasharray', f.toFixed(2) + ' 100');
   }
   function hoverGhost(cell) {
     var fx = root && root.querySelector('#ar-fx'); if (!fx || !G) return;
@@ -618,10 +688,35 @@
       try { E.line = window.HexPersona.say(G.level, ev, { ply: G.rec.moves.length, size: G.rec.size, playerName: P.cfg.name, name: P.cfg.name, evalBot: winner === G.human ? 0 : 1 }); } catch (e) { E.line = null; }
       if (!E.line && ev !== 'win' && ev !== 'lose') { try { E.line = window.HexPersona.say(G.level, winner === G.human ? 'lose' : 'win', {}); } catch (e) { /* ignore */ } }
     }
-    G.endFx = E; G.cardShown = false; G.bubble = null;
+    G.endFx = E; G.cardShown = false; G.bubble = null; G.endedAt = Date.now(); G.revealed = false; sheet = null;
+    E.fx = !!(window.HexFx && (E.kind === 'win' ? window.HexFx.victory : window.HexFx.defeat));
+    clearLive(); ambient(false);
+    try { if (window.HexDojo && window.HexDojo.practised) window.HexDojo.practised('game'); } catch (e) { /* ignore */ }
     sfx(E.kind === 'win' ? 'win' : 'lose'); buzz(E.kind === 'win' ? 'win' : 'lose');
     renderAll();
-    celebrate();
+    var gid = G.rec.id, done = function () { if (G && G.rec.id === gid && G.over && !G.revealed) reveal(); };
+    if (E.fx) {
+      var fo = { size: G.rec.size, winPath: E.path || [], winner: winner, moves: G.rec.moves.length, last: p.last ? idxOf(p.last, G.rec.size) : null }, fp;
+      if (E.kind === 'win') fp = fxCall('victory', Object.assign(fo, { mover: G.mode === 'local' ? NAME[winner] : 'you', flawless: !!E.flawless, comeback: !!E.comeback }));
+      else { var ls = []; for (var i = 0; i < p.board.length; i++) if (p.board[i] === 3 - winner) ls.push(i); fp = fxCall('defeat', Object.assign(fo, { loserStones: ls })); }
+      // the result panel follows the effect, but never waits long: the player should not feel stuck
+      if (fp && fp.then) fp.then(done, done);
+      setTimeout(done, rm ? 0 : 1200);
+    } else {
+      var bx = root && root.querySelector('.ar-boardbox');
+      if (bx && E.kind === 'lose') bx.classList.add('ar-defeat');
+      celebrate();
+      setTimeout(done, rm ? 0 : E.delay + (E.kind === 'win' ? 250 : 500));
+    }
+  }
+  /* the result panel appears at the top of the sidebar; Play again takes the focus */
+  function reveal() {
+    G.revealed = true; renderOver(); renderMbar();
+    var el = root && root.querySelector('#ar-over'); if (!el) return;
+    var b = el.querySelector('[data-a="again"]'), ae = document.activeElement;
+    if (b && !(ae && ae.closest && ae.closest('input,textarea'))) { try { b.focus({ preventScroll: true }); } catch (e) { /* ignore */ } }
+    var d = G.ratingDelta; if (d !== null && d !== undefined) countUp(el.querySelector('.ar-rnum'), P.rating - d, P.rating, 250);
+    var side = root.querySelector('.ar-side'); if (side && side.scrollTop > 0) side.scrollTop = 0;
   }
   function undo() {
     if (!canUndo()) return;
@@ -636,8 +731,14 @@
     if (sn) { G.ms[1] = sn[1]; G.ms[2] = sn[2]; }
     Object.keys(G.evals).forEach(function (k) { if (+k > ply) delete G.evals[k]; });
     Object.keys(G.grades).forEach(function (k) { if (+k > ply) delete G.grades[k]; });
-    if (G.over) { G.over = false; G.rec.result = null; G.rec.ended = null; G.endFx = null; G.cardShown = false; var cv = root && root.querySelector('.ar-cv'); if (cv) cv.remove(); }
+    if (G.over) {
+      G.over = false; G.rec.result = null; G.rec.ended = null; G.endFx = null; G.cardShown = false; G.revealed = false; fxCall('cancel');
+      var cv = root && root.querySelector('.ar-cv'); if (cv) cv.remove();
+      var bx = root && root.querySelector('.ar-boardbox'); if (bx) bx.classList.remove('ar-defeat');
+      G.amb = null; G.lastSig = null; G.insBuilt = false; renderGame();
+    }
     G.fb = null; G.pend = null; G.botNote = ''; G.hint = null; G.preview = null; G.fresh = -1; G.turnT0 = now(); G.flash = 'Move taken back.';
+    if (g.moves.length) saveLive(); else clearLive();
     nextTurn();
   }
   function hint() {
@@ -650,25 +751,50 @@
     if (b.cell === 'swap') { G.hint = null; G.flash = 'Try swapping. ' + esc(b.why || ''); return; }
     G.hint = idxOf(b.cell, G.rec.size); G.flash = 'Try <b>' + esc(b.cell) + '</b>, circled on the board.';
   }
+  /* before the player has made a move of their own, "Resign" is an abort: nothing is recorded */
+  function canAbort() {
+    if (!G || G.over || G.mode === 'online' || G.fromPos) return false;
+    if (G.mode === 'local') return !G.rec.moves.length;
+    return !G.rec.moves.some(function (m) { return m.by === NAME[G.human]; });
+  }
+  function armed(t) { return t && now() - t < 3000; }
+  function rearmLater() { setTimeout(function () { if (G && view === 'game') { renderMenu(); renderMbar(); } }, 3100); }
   function resign() {
     if (!G || G.over) return;
-    if (G.mode === 'local' && !G.rec.moves.length) return;
-    if (!G.resignArm || now() - G.resignArm > 3000) { G.resignArm = now(); renderActions(); return; }
+    if (canAbort()) { clearLive(); toSetup(); return; }
+    if (!armed(G.resignArm)) { G.resignArm = now(); renderMenu(); renderMbar(); rearmLater(); return; }
     var loser = G.mode === 'local' ? toMove() : G.human;
     if (G.mode === 'online' && N && N.room) { try { N.room.send({ t: 'resign' }); } catch (e) { /* ignore */ } }
     end(3 - loser, 'resign');
   }
-  function rematch() {
-    if (!G) return;
-    if (G.mode === 'online') { askRematch(); return; }
-    var cfg = Object.assign({}, G.cfg);
-    newGame(cfg, { human: G.mode === 'local' ? 1 : 3 - G.human, clock: G.rec.clock });
+  /* "New game" mid-game: Coach and pass & play games are kept (Resume on the setup screen); a running
+     match or online game must be resigned first, so New is not offered there */
+  function newFromGame() {
+    if (G && !G.over && (G.mode === 'match' || G.mode === 'online') && !canAbort()) { G.flash = 'Finish or resign this game first.'; renderStatus(); return; }
+    toSetup();
   }
-  function toSetup() {
-    if (G) { G.botTok++; G.thinkTok++; try { engBot.cancel(); engCoach.cancel(); } catch (e) { /* ignore */ } }
+  function playAgain() {
+    if (!G) { startFromSetup(); return; }
+    if (G.mode === 'online') { askRematch(); return; }
+    var cfg = Object.assign({}, G.cfg), o = { clock: G.rec.clock };
+    if (G.startMoves && G.startMoves.length) { o.moves = G.startMoves; o.human = G.human; o.clock = null; }
+    var from = G.startMoves && G.startMoves.length;
+    newGame(cfg, o);
+    if (from) { G.flash = 'Same position again. You play ' + CAP[G.human] + '.'; renderStatus(); }
+  }
+  var rematch = playAgain;
+  function nextLevel() { return G && hasBot() && G.over && G.rec.result && G.rec.result.winner === NAME[G.human] && G.level < 5 && !G.startMoves ? G.level + 1 : 0; }
+  function nextOpponent() {
+    var l = nextLevel(); if (!l) return;
+    P.cfg.level = l; savePrefs();
+    newGame(Object.assign({}, G.cfg, { level: l }), { clock: G.rec.clock });
+  }
+  function toSetup(openDrawer) {
+    if (G) { G.botTok++; G.thinkTok++; try { engBot.cancel(); engCoach.cancel(); } catch (e) { /* ignore */ } fxCall('cancel'); }
     if (G && !G.over && G.mode === 'online' && N && N.room) { /* leaving an online game counts as resign */ try { N.room.send({ t: 'resign' }); } catch (e) { /* ignore */ } }
     if (N && N.room && (!G || G.mode === 'online')) { try { N.room.close(); } catch (e) { /* ignore */ } N = null; }
-    G = null; view = 'setup'; renderSetup();
+    if (G && !G.over) saveLive();
+    G = null; view = 'setup'; sheet = null; helpOpen = false; drawer = !!openDrawer; drawerAnim = drawer; renderSetup();
   }
 
   /* ---------- clock ---------- */
@@ -684,24 +810,34 @@
     var s = Math.ceil(ms / 1000), m = Math.floor(s / 60); s = s % 60;
     return m + ':' + (s < 10 ? '0' : '') + s;
   }
+  /* low time: under 20% of the starting time or under 30 s, whichever comes first */
+  function lowAt() { return G && G.clockOn ? Math.max(30000, G.rec.clock.initialMs * 0.2) : 0; }
+  function setTxt(el, t) { if (el && el.textContent !== t) el.textContent = t; }
   function tick() {
     if (!G || view !== 'game' || !root) return;
     if (G.clockOn && !G.over) {
+      var tm = toMove(), la = lowAt(), init = G.rec.clock.initialMs;
       [1, 2].forEach(function (c) {
         var el = root.querySelector('#ar-clock-' + c); if (!el) return;
-        var r = remaining(c);
-        el.textContent = fmt(r);
-        var low = r < Math.min(20000, G.rec.clock.initialMs * 0.2);
-        el.classList.toggle('ar-low', low);
-        if (low && c === toMove() && !G.lowWarned[c] && seatOf(c) === 'human') { G.lowWarned[c] = true; sfx('lowtime'); if (hasBot()) say('lowtime'); }
-        if (c === toMove() && seatOf(c) === 'human' && r < 10000 && r > 0) { var sec = Math.ceil(r / 1000); if (G.tickSec !== sec) { if (G.tickSec !== undefined && sec < G.tickSec) sfx('tick', { intensity: 1 - sec / 10 }); G.tickSec = sec; } }
+        var r = remaining(c), act = c === tm, low = act && r < la;
+        setTxt(el, fmt(r));
+        if (el.classList.contains('ar-low') !== low) el.classList.toggle('ar-low', low);
+        var row = el.closest('.ar-pr'); if (row && row.classList.contains('ar-lowrow') !== low) row.classList.toggle('ar-lowrow', low);
+        var bar = root.querySelector('#ar-cbar-' + c); if (bar) bar.style.transform = 'scaleX(' + Math.max(0, Math.min(1, r / init)).toFixed(4) + ')';
+        if (!act || seatOf(c) !== 'human' || r <= 0) return;
+        // one soft reminder at 30 s and one at 10 s, then a quiet tick each second
+        [30000, 10000].forEach(function (mark) { if (r < mark && init > mark && !G.lowWarned[c + ':' + mark]) { G.lowWarned[c + ':' + mark] = true; sfx('lowtime'); if (mark === 30000 && hasBot()) say('lowtime'); } });
+        if (r < 10000) { var sec = Math.ceil(r / 1000); if (G.tickSec !== sec) { if (G.tickSec !== undefined && sec < G.tickSec) sfx('tick', { intensity: 1 - sec / 10 }); G.tickSec = sec; } }
       });
-      var s = toMove(), rem = remaining(s);
+      var mr = remaining(tm), mc = root.querySelector('#ar-mclock');
+      if (mc) { setTxt(mc.querySelector('b'), fmt(mr)); mc.classList.toggle('ar-low', mr < la); mc.className = mc.className.replace(/\b(red|blue)\b/, NAME[tm]); }
+      lowLine(tm, mr, la);
+      var s = tm, rem = mr;
       if (rem <= 0) {
         if (G.mode === 'online' && s !== G.human) { if (rem < -4000) end(G.human, 'timeout'); }
         else { G.ms[s] = 0; flagged(s); }
       }
-    }
+    } else if (G.clockOn) lowLine(0);
     renderBubble();
     var bar = root.querySelector('#ar-think-prog');
     if (bar) {
@@ -831,51 +967,54 @@
     }).join('') + '</div>';
   }
   function optRow(label, html, note) { return '<div class="ar-opt"><div class="ar-opt-l">' + label + '</div><div class="ar-opt-c">' + html + (note ? '<p class="ar-note">' + note + '</p>' : '') + '</div></div>'; }
-  function ago(t) { var s = (Date.now() - t) / 1000; return s < 90 ? 'just now' : s < 5400 ? Math.round(s / 60) + ' min ago' : s < 129600 ? Math.round(s / 3600) + ' h ago' : Math.round(s / 86400) + ' d ago'; }
-  function playing(on) { try { document.body.classList.toggle('ar-playing', !!on); } catch (e) { /* no body */ } }
-  var moreOpen = false;
+  var drawer = false, drawerAnim = false, sheet = null, helpOpen = false;
+  function modeLine(m) {
+    var cfg = P.cfg, bits = [];
+    if (m === 'coach') bits.push('Coach', P.coach === 'off' ? 'coaching off' : P.coach + ' coaching');
+    else if (m === 'match') bits.push('Match', 'rated');
+    else if (m === 'local') bits.push('Pass &amp; play', cfg.localCoach === 'off' ? 'no coach' : cfg.localCoach + ' coaching');
+    else bits.push('Online');
+    if (m !== 'local') bits.push(m === 'online' ? 'host plays ' + cfg.colour : 'you play ' + cfg.colour);
+    if (cfg.swap) bits.push('swap rule');
+    return bits.join(' &middot; ');
+  }
+  function playSub(m) {
+    var cfg = P.cfg, tc = m === 'match' && cfg.tc === 'none' ? '3+2' : cfg.tc, clk = tc === 'none' ? 'no clock' : tc === 'custom' ? tcLabel(tcOf(cfg)) : tc;
+    var bits = [cfg.size + '&times;' + cfg.size, clk];
+    if (m === 'coach' || m === 'match') bits.unshift('vs ' + esc(botName(cfg.level)));
+    return bits.join(' &middot; ');
+  }
   function renderSetup() {
     if (!root) return;
     view = 'setup'; playing(false);
     var cfg = P.cfg, m = cfg.mode, net = netOk();
     if (m === 'online' && !net) m = cfg.mode = 'coach';
-    var bot = m === 'coach' || m === 'match';
+    var bot = m === 'coach' || m === 'match', live = m === 'online' ? null : loadLive();
+    var again = P.played > 0 && sameCfg(P.last, Object.assign({}, cfg, { tc: m === 'match' && cfg.tc === 'none' ? '3+2' : cfg.tc }));
     var html = '<div class="ar-setup">' +
-      '<header class="ar-head"><div><h1>Arena</h1><p>Choose how you want to play.</p></div>' +
-      '<div class="ar-rating" title="Your rating from Match games against the bots"><span>Match rating</span><b>' + P.rating + '</b><small>' + P.wins + ' won &middot; ' + P.losses + ' lost</small>' + streakHTML() + '</div></header>' +
-      '<div class="ar-modes" role="radiogroup" aria-label="Game type">' + Object.keys(MODES).map(function (k) {
-        var M = MODES[k], dis = k === 'online' && !net;
-        return '<button type="button" role="radio" aria-checked="' + (m === k) + '" class="ar-mode' + (m === k ? ' on' : '') + '" data-mode="' + k + '"' + (dis ? ' disabled' : '') + '><b>' + M.title + '</b><span>' + (dis ? 'Loading the multiplayer module…' : M.text) + '</span></button>';
-      }).join('') + '</div><div class="ar-opts">';
-    html += optRow('Board', seg('size', [5, 7, 9, 11].map(function (s) { return { v: s, label: s + '&times;' + s }; }), cfg.size), cfg.size === 5 ? 'Quick games, good for a first try.' : cfg.size === 11 ? 'The classic size. Games take a while.' : '');
-    if (m !== 'local') html += optRow(m === 'online' ? 'Host plays' : 'You play', seg('colour', [{ v: 'red', label: dot(1) + ' Red' }, { v: 'blue', label: dot(2) + ' Blue' }, { v: 'random', label: 'Random' }], cfg.colour), cfg.colour === 'red' ? 'Red moves first and joins top to bottom.' : cfg.colour === 'blue' ? 'Blue moves second and joins left to right.' : '');
-    if (bot) html += optRow('Opponent', seg('level', [1, 2, 3, 4, 5].map(function (l) { return { v: l, label: esc(botName(l)) }; }), cfg.level, 'ar-seg-wrap') + personaCard(cfg.level));
-    if (m === 'coach' || m === 'local') {
-      var cv = m === 'local' ? cfg.localCoach : P.coach;
-      html += optRow('Coaching', seg('coach', COACH, cv), COACH_NOTE[cv]);
+      '<header class="ar-head"><h1>Arena</h1>' +
+      '<div class="ar-rating" title="Your rating from Match games against the bots"><span>Match rating</span><b>' + P.rating + '</b>' + streakHTML() + '</div></header>';
+    // hero: one button that starts right away
+    html += '<section class="ar-hero"><div class="ar-hero-av" aria-hidden="true">' + (bot ? avatar(cfg.level, 64) : modeGlyph(m)) + '</div><div class="ar-hero-main">';
+    if (live) {
+      var lopp = live.cfg.mode === 'coach' ? 'vs ' + esc(botName(live.cfg.level)) : 'pass &amp; play';
+      html += '<div class="ar-resume"><span>Unfinished game ' + lopp + ' &middot; ' + live.rec.size + '&times;' + live.rec.size + ' &middot; move ' + live.rec.moves.length + '</span>' +
+        '<button type="button" class="ar-btn ar-btn-o ar-btn-sm" id="ar-resume">Continue</button><button type="button" class="ar-link ar-link-sm" id="ar-discard" title="Forget this game">Discard</button></div>';
     }
-    var tcs = TCS.map(function (t) { return { v: t.v, label: t.label, dis: m === 'match' && t.v === 'none' }; });
-    html += optRow('Clock', seg('tc', tcs, m === 'match' && cfg.tc === 'none' ? '3+2' : cfg.tc), 'Minutes per player, plus seconds added each move.');
-    if (cfg.tc === 'custom') html += optRow('', '<div class="ar-custom"><label>Minutes <input type="number" min="0.5" max="90" step="0.5" id="ar-cmin" value="' + cfg.customMin + '"></label><label>Seconds per move <input type="number" min="0" max="60" id="ar-cinc" value="' + cfg.customInc + '"></label></div>');
-    html += '</div><details class="ar-more" id="ar-more"' + (moreOpen ? ' open' : '') + '><summary>More options</summary><div class="ar-opts">' +
-      optRow('Swap rule', seg('swap', [{ v: 'off', label: 'Off' }, { v: 'on', label: 'On' }], cfg.swap ? 'on' : 'off'), 'The second player may take over the first stone. Keeps openings fair.') +
-      optRow('Sound', '<label class="ar-check"><input type="checkbox" id="ar-sound"' + (soundOn() ? ' checked' : '') + '> Sounds for moves, the clock and the end of the game</label>') +
-      (bot ? optRow('Opponent chat', '<label class="ar-check"><input type="checkbox" id="ar-chat"' + (P.chat ? ' checked' : '') + '> Let the bot say the odd word during the game</label>') : '') +
-      '</div></details>';
     if (m === 'online') {
-      html += '<div class="ar-online"><div class="ar-online-grid"><div><h3>Host a game</h3><p class="ar-muted">Uses the settings above. You get a code to send to your friend.</p>' +
-        '<label class="ar-field">Your name <input id="ar-name" maxlength="30" value="' + esc(cfg.name) + '"></label>' +
-        '<button class="ar-go" id="ar-host">Create room</button></div>' +
-        '<div><h3>Join a game</h3><p class="ar-muted">Enter the six-character code you were given.</p>' +
-        '<label class="ar-field">Room code <input id="ar-code" maxlength="8" autocomplete="off" placeholder="K7PQ2M" value="' + esc((lobby && lobby.code) || '') + '"></label>' +
-        '<button class="ar-btn ar-btn-o" id="ar-join">Join room</button></div></div>' +
-        '<label class="ar-check ar-same"><input type="checkbox" id="ar-same"' + (cfg.sameDevice ? ' checked' : '') + '> Same-device test: two tabs of this browser, no internet needed</label>' +
-        (lobby && lobby.err ? '<div class="ar-err">' + esc(lobby.err) + '</div>' : '') +
-        '<p class="ar-muted ar-small">Online games connect the two browsers directly, so each side can see the other\'s IP address. Play with people you trust.</p></div>';
+      html += '<button type="button" class="ar-go ar-play" id="ar-host"><span class="ar-play-l">Create a room</span><span class="ar-play-s">' + playSub(m) + ' &middot; send the code to a friend</span></button>' +
+        '<form class="ar-joinrow" id="ar-joinf"><label class="ar-sr" for="ar-code">Room code</label><input id="ar-code" maxlength="8" autocomplete="off" placeholder="Have a code? K7PQ2M" value="' + esc((lobby && lobby.code) || '') + '"><button class="ar-btn ar-btn-o">Join</button></form>' +
+        (lobby && lobby.err ? '<div class="ar-err">' + esc(lobby.err) + '</div>' : '');
     } else {
-      html += '<div class="ar-start"><button class="ar-go" id="ar-start">' + (m === 'local' ? 'Start pass &amp; play' : m === 'match' ? 'Start match' : 'Start game') + '</button>' +
-        '<span class="ar-muted ar-small">' + summaryLine(m) + '</span></div>';
+      html += '<button type="button" class="ar-go ar-play" id="ar-start"><span class="ar-play-l">' + (again ? 'Play again' : 'Play') + '</span><span class="ar-play-s">' + playSub(m) + '</span></button>';
     }
+    html += '<p class="ar-sum"><span>' + modeLine(m) + '</span> <button type="button" class="ar-link ar-change" id="ar-change" aria-expanded="' + drawer + '">Change</button></p>' +
+      '<p class="ar-keyhint">' + (m === 'online' ? '' : '<kbd>Enter</kbd> to start &middot; ') + '<kbd>?</kbd> shortcuts</p></div></section>';
+    // the four ways to play, as small tiles
+    html += '<div class="ar-modes" role="radiogroup" aria-label="Game type">' + Object.keys(MODES).map(function (k) {
+      var M = MODES[k], dis = k === 'online' && !net;
+      return '<button type="button" role="radio" aria-checked="' + (m === k) + '" class="ar-mode' + (m === k ? ' on' : '') + '" data-mode="' + k + '"' + (dis ? ' disabled' : '') + '><b>' + M.title + '</b><span>' + (dis ? 'Loading the multiplayer module…' : M.text) + '</span></button>';
+    }).join('') + '</div>';
     var games = loadGames().slice(0, 5);
     if (games.length) {
       html += '<section class="ar-recent"><h3>Recent games</h3>' + games.map(function (g, i) {
@@ -888,21 +1027,57 @@
       }).join('') + '</section>';
     }
     html += '</div>';
+    if (drawer) html += drawerHTML(m, bot, net);
     root.innerHTML = html;
+    drawerAnim = false;
     var sc = function (id, fn) { var e = root.querySelector(id); if (e) e.onchange = fn; };
-    sc('#ar-cmin', function () { P.cfg.customMin = +this.value || 5; savePrefs(); });
-    sc('#ar-cinc', function () { P.cfg.customInc = +this.value || 0; savePrefs(); });
+    sc('#ar-cmin', function () { P.cfg.customMin = +this.value || 5; savePrefs(); renderSetup(); });
+    sc('#ar-cinc', function () { P.cfg.customInc = +this.value || 0; savePrefs(); renderSetup(); });
     sc('#ar-sound', function () { setSound(this.checked); });
     sc('#ar-chat', function () { P.chat = this.checked; savePrefs(); });
     sc('#ar-same', function () { P.cfg.sameDevice = this.checked; savePrefs(); });
     sc('#ar-name', function () { P.cfg.name = this.value.trim().slice(0, 30) || 'Player'; savePrefs(); });
-    var mo = root.querySelector('#ar-more'); if (mo) mo.addEventListener('toggle', function () { moreOpen = mo.open; });
     var bt = function (id, fn) { var e = root.querySelector(id); if (e) e.onclick = fn; };
-    bt('#ar-start', startFromSetup);
-    bt('#ar-host', function () { var n = root.querySelector('#ar-name'); if (n) { P.cfg.name = n.value.trim().slice(0, 30) || 'Player'; savePrefs(); } hostOnline(); });
-    bt('#ar-join', function () { var n = root.querySelector('#ar-name'); if (n) { P.cfg.name = n.value.trim().slice(0, 30) || 'Player'; savePrefs(); } var c = root.querySelector('#ar-code').value; lobby = { code: c }; joinOnline(c); });
+    bt('#ar-start', function () { startFromSetup(); });
+    bt('#ar-dplay', function () { drawer = false; if (P.cfg.mode === 'online') renderSetup(); else startFromSetup(); });
+    bt('#ar-resume', function () { resumeLive(); });
+    bt('#ar-discard', function () { clearLive(); renderSetup(); });
+    bt('#ar-change', function () { drawer = !drawer; drawerAnim = drawer; renderSetup(); if (drawer) focusDrawer(); });
+    root.querySelectorAll('[data-close]').forEach(function (b) { b.onclick = function () { closeDrawer(); }; });
+    bt('#ar-host', function () { hostOnline(); });
+    var jf = root.querySelector('#ar-joinf');
+    if (jf) jf.onsubmit = function (e) { e.preventDefault(); var c = root.querySelector('#ar-code').value; lobby = { code: c }; joinOnline(c); };
     root.querySelectorAll('[data-review]').forEach(function (b) { b.onclick = function () { var g = loadGames()[+b.getAttribute('data-review')]; if (g) api.show('review', { game: g }); }; });
   }
+  function closeDrawer() { if (!drawer) return; drawer = false; renderSetup(); var c = root.querySelector('#ar-change'); if (c) { try { c.focus({ preventScroll: true }); } catch (e) { /* ignore */ } } }
+  function focusDrawer() { var d = root.querySelector('.ar-drawer .on, .ar-drawer button'); if (d) { try { d.focus({ preventScroll: true }); } catch (e) { /* ignore */ } } }
+  function modeGlyph(m) {
+    var s = '<svg viewBox="0 0 64 64" width="64" height="64"><polygon class="ar-glyph-h" points="' + hexPts(32, 32, 28) + '"/>';
+    if (m === 'local') s += '<circle cx="24" cy="32" r="8" class="ar-glyph-r"/><circle cx="40" cy="32" r="8" class="ar-glyph-b"/>';
+    else s += '<circle cx="25" cy="27" r="7" class="ar-glyph-r"/><circle cx="39" cy="37" r="7" class="ar-glyph-b"/><path d="M29 31l6 2" class="ar-glyph-l"/>';
+    return s + '</svg>';
+  }
+  function drawerHTML(m, bot, net) {
+    var cfg = P.cfg;
+    var h = '<div class="ar-scrim" data-close="1"></div><aside class="ar-drawer' + (drawerAnim ? ' ar-anim' : '') + '" role="dialog" aria-label="Game settings"><div class="ar-drawer-h"><h2>Game settings</h2><button type="button" class="ar-icon" data-close="1" aria-label="Close">' + ICON.close + '</button></div><div class="ar-drawer-b ar-opts">';
+    h += optRow('Game', seg('mode', Object.keys(MODES).map(function (k) { return { v: k, label: MODES[k].title, dis: k === 'online' && !net }; }), m, 'ar-seg-wrap'));
+    h += optRow('Board', seg('size', [5, 7, 9, 11].map(function (s) { return { v: s, label: s + '&times;' + s }; }), cfg.size), cfg.size === 5 ? 'Quick games, good for a first try.' : cfg.size === 11 ? 'The classic size. Games take a while.' : '');
+    if (bot) h += optRow('Opponent', seg('level', [1, 2, 3, 4, 5].map(function (l) { return { v: l, label: esc(botName(l)) }; }), cfg.level, 'ar-seg-wrap') + personaCard(cfg.level));
+    if (m !== 'local') h += optRow(m === 'online' ? 'Host plays' : 'You play', seg('colour', [{ v: 'red', label: dot(1) + ' Red' }, { v: 'blue', label: dot(2) + ' Blue' }, { v: 'random', label: 'Random' }], cfg.colour), cfg.colour === 'red' ? 'Red moves first and joins top to bottom.' : cfg.colour === 'blue' ? 'Blue moves second and joins left to right.' : '');
+    if (m === 'coach' || m === 'local') { var cv = m === 'local' ? cfg.localCoach : P.coach; h += optRow('Coaching', seg('coach', COACH, cv), COACH_NOTE[cv]); }
+    var tcs = TCS.map(function (t) { return { v: t.v, label: t.label, dis: m === 'match' && t.v === 'none' }; });
+    h += optRow('Clock', seg('tc', tcs, m === 'match' && cfg.tc === 'none' ? '3+2' : cfg.tc), 'Minutes each, plus seconds added per move.');
+    if (cfg.tc === 'custom') h += optRow('', '<div class="ar-custom"><label>Minutes <input type="number" min="0.5" max="90" step="0.5" id="ar-cmin" value="' + cfg.customMin + '"></label><label>Seconds per move <input type="number" min="0" max="60" id="ar-cinc" value="' + cfg.customInc + '"></label></div>');
+    h += optRow('Swap rule', seg('swap', [{ v: 'off', label: 'Off' }, { v: 'on', label: 'On' }], cfg.swap ? 'on' : 'off'), 'The second player may take over the first stone.');
+    if (m === 'online') h += optRow('Your name', '<input class="ar-in" id="ar-name" maxlength="30" value="' + esc(cfg.name) + '">') +
+      optRow('', '<label class="ar-check"><input type="checkbox" id="ar-same"' + (cfg.sameDevice ? ' checked' : '') + '> Same-device test (two tabs, no internet)</label><p class="ar-note">Online games connect the two browsers directly, so each side can see the other\'s IP address.</p>');
+    h += optRow('Sound', '<label class="ar-check"><input type="checkbox" id="ar-sound"' + (soundOn() ? ' checked' : '') + '> Moves, clock and results</label>');
+    if (bot) h += optRow('Chat', '<label class="ar-check"><input type="checkbox" id="ar-chat"' + (P.chat ? ' checked' : '') + '> Let the bot say the odd word</label>');
+    h += '</div><div class="ar-drawer-f"><button type="button" class="ar-go" id="ar-dplay">' + (m === 'online' ? 'Done' : 'Play') + '</button><button type="button" class="ar-link" data-close="1">Close</button></div></aside>';
+    return h;
+  }
+  function ago(t) { var s = (Date.now() - t) / 1000; return s < 90 ? 'just now' : s < 5400 ? Math.round(s / 60) + ' min ago' : s < 129600 ? Math.round(s / 3600) + ' h ago' : Math.round(s / 86400) + ' d ago'; }
+  function playing(on) { try { document.body.classList.toggle('ar-playing', !!on); } catch (e) { /* no body */ } }
   function streakHTML() {
     if (P.streak < 2) return '';
     var k = Math.min(P.streak, 5), marks = '';
@@ -915,14 +1090,6 @@
     if (!p) return '<p class="ar-note">' + L.desc + ' strength, rated about ' + L.rating + '.</p>' + won;
     return '<div class="ar-persona"><div class="ar-av">' + avatar(l, 48) + '</div><div class="ar-persona-t"><p><b>' + esc(p.name) + '</b>' + (p.title ? ' <span class="ar-muted">' + esc(p.title) + '</span>' : '') + '</p>' +
       (p.blurb ? '<p class="ar-persona-b">' + esc(p.blurb) + '</p>' : '') + '<p class="ar-note">' + L.desc + ' strength, rated about ' + L.rating + '.</p>' + won + '</div></div>';
-  }
-  function summaryLine(m) {
-    var cfg = P.cfg, tc = m === 'match' && cfg.tc === 'none' ? '3+2' : cfg.tc, clk = tc === 'none' ? 'no clock' : tc === 'custom' ? tcLabel(tcOf(cfg)) + ' clock' : tc + ' clock';
-    var bits = [cfg.size + '&times;' + cfg.size, clk];
-    if (m === 'coach' || m === 'match') bits.unshift(esc(botName(cfg.level)));
-    if (cfg.swap) bits.push('swap rule');
-    if (m === 'match') bits.push('rated');
-    return bits.join(' &middot; ');
   }
   function startFromSetup() {
     var cfg = Object.assign({}, P.cfg);
@@ -946,64 +1113,113 @@
     root.querySelector('#ar-cancel').onclick = function () { if (N && N.room) { try { N.room.close(); } catch (e) { /* ignore */ } } N = null; lobby = null; renderSetup(); };
   }
 
-  /* ---------- game screen ---------- */
+  /* ---------- game screen: board on the left, everything else in one sidebar; on phones a slim action bar ---------- */
   function hasCoachPanel() { return G.mode === 'coach' || G.mode === 'local'; }
+  function $(s) { return root ? root.querySelector(s) : null; }
+  function hasReview() { return !!(window.DojoViews && window.DojoViews.review); }
+  function openReview(ply) {
+    if (!G || !G.over || !hasReview()) return;
+    var n = G.rec.moves.length, p = typeof ply === 'number' ? Math.max(0, Math.min(n, ply)) : n;
+    api.show('review', { game: G.rec, ply: p });
+  }
+  var ACT = {
+    swap: function () { if (myTurn()) play('swap', 'human'); },
+    undo: function () { undo(); },
+    hint: function () { closeSheet(); hint(); },
+    resign: function () { resign(); },
+    'new': function () { newFromGame(); },
+    again: function () { playAgain(); },
+    next: function () { nextOpponent(); },
+    review: function () { openReview(); },
+    settings: function () { toSetup(true); },
+    menu: function () { sheet = sheet ? null : 'menu'; renderSheet(true); },
+    closesheet: function () { closeSheet(); },
+    sound: function () { setSound(!soundOn()); renderMenu(); renderSheet(); },
+    help: function () { closeSheet(); toggleHelp(); },
+    share: function (b) {
+      var link = shareLink(G.rec);
+      try { navigator.clipboard.writeText(link).then(function () { if (!toast('Link copied')) b.textContent = 'Link copied'; }, function () { window.prompt('Copy this link', link); }); } catch (e) { window.prompt('Copy this link', link); }
+    }
+  };
+  function closeSheet() { if (!sheet) return; sheet = null; renderSheet(); }
   function renderGame() {
     playing(true);
     var note = G.mode === 'online' ? 'online games' : G.mode === 'match' ? 'matches' : 'this game';
     root.innerHTML = '<div class="ar-game ar-m-' + G.mode + '">' +
       '<div class="ar-main">' +
-      '<div class="ar-topwrap"><div class="ar-pbar" id="ar-pb-top"></div><div class="ar-bubble" id="ar-bubble" role="status" aria-live="polite"></div></div>' +
       '<div class="ar-boardbox"><div id="ar-board"></div><svg class="ar-fx" id="ar-fx" aria-hidden="true"></svg></div>' +
-      '<div class="ar-pbar" id="ar-pb-bot"></div>' +
-      '<div class="ar-adv" id="ar-adv"></div>' +
       '<div class="ar-status" id="ar-status" aria-live="polite"></div>' +
-      '<div class="ar-over" id="ar-over"></div>' +
-      '<div class="ar-actions" id="ar-actions"></div>' +
-      '</div><aside class="ar-side">' +
+      '</div><aside class="ar-side" id="ar-side">' +
+      '<section class="ar-over" id="ar-over" aria-live="polite"></section>' +
+      '<section class="ar-players" id="ar-players"><div id="ar-pb-top"></div><div class="ar-bubble" id="ar-bubble" role="status" aria-live="polite"></div><div class="ar-adv" id="ar-adv"></div><div id="ar-pb-bot"></div></section>' +
+      '<nav class="ar-menu" id="ar-menu" aria-label="Game"></nav>' +
       (hasCoachPanel() ? '<section class="ar-panel ar-ins" id="ar-ins"></section>'
-        : '<section class="ar-panel ar-realcard"><h3>Real game</h3><p class="ar-muted ar-small">No engine help during ' + note + '. Afterwards, Review shows the advantage graph, your accuracy and the move where it turned.</p></section>') +
-      '<section class="ar-panel"><div class="ar-cardh"><h3>Moves</h3><span class="ar-muted ar-small ar-meta" id="ar-meta"></span><button type="button" class="ar-icon ar-snd" id="ar-snd" aria-pressed="' + soundOn() + '" aria-label="Sound" title="Sound">' + SPEAKER(soundOn()) + '</button></div><div class="ar-moves" id="ar-moves"></div></section>' +
+        : '<p class="ar-realnote ar-muted ar-small" id="ar-real">No engine help during ' + note + '. Review shows the advantage graph and the turning point afterwards.</p>') +
+      '<section class="ar-panel ar-mvp"><div class="ar-cardh"><h3>Moves</h3><span class="ar-muted ar-small ar-meta" id="ar-meta"></span></div><div class="ar-moves" id="ar-moves"></div></section>' +
       (G.mode === 'online' ? '<section class="ar-panel ar-chat"><div class="ar-cardh"><h3>Chat</h3><span class="ar-small" id="ar-netst"></span></div><div class="ar-chatlog" id="ar-chatlog"></div><form id="ar-chatf" class="ar-chatf"><input id="ar-chatin" maxlength="300" placeholder="Say hi" autocomplete="off"><button class="ar-btn ar-btn-o">Send</button></form><button class="ar-link" id="ar-resync">Resync the game</button></section>' : '') +
-      '</aside></div>';
+      '</aside><div class="ar-mbar" id="ar-mbar"></div><div id="ar-sheetbox"></div></div>';
+    var gameEl = root.querySelector('.ar-game');
+    gameEl.addEventListener('click', function (e) {
+      var b = e.target.closest ? e.target.closest('[data-a]') : null;
+      if (b && !b.disabled && ACT[b.getAttribute('data-a')]) { ACT[b.getAttribute('data-a')](b); return; }
+      var mp = e.target.closest ? e.target.closest('[data-ply]') : null;
+      if (mp && G && G.over) openReview(+mp.getAttribute('data-ply'));
+    });
+    gameEl.addEventListener('change', function (e) {
+      var t = e.target, k = t.getAttribute && t.getAttribute('data-show');
+      if (k) { P.show[k] = t.checked; savePrefs(); G.lastSig = null; renderAdv(); renderBoard(); return; }
+      if (t.id === 'ar-gchat') { P.chat = t.checked; savePrefs(); }
+      if (t.id === 'ar-gsound') { setSound(t.checked); renderMenu(); }
+    });
     var bh = root.querySelector('#ar-board');
     bh.addEventListener('click', function (e) {
+      if (G && G.over) { // after the game, the board is a door into Review (a stone opens the moment it was played)
+        if (Date.now() - (G.endedAt || 0) < 700) return;
+        var st = e.target.closest ? e.target.closest('[data-i]') : null, ply = G.rec.moves.length;
+        if (st) { var cell = cname(+st.getAttribute('data-i'), G.rec.size); for (var k = 0; k < G.rec.moves.length; k++) if (G.rec.moves[k].m === cell) { ply = k + 1; break; } }
+        openReview(ply); return;
+      }
       var t = e.target.closest ? e.target.closest('[data-c]') : null;
       if (!t || !myTurn()) return;
-      var cell = t.getAttribute('data-c'), p = pos();
-      if (p.board[idxOf(cell, G.rec.size)] !== 0) return;
-      play(cell, 'human');
+      var c = t.getAttribute('data-c'), p = pos();
+      if (p.board[idxOf(c, G.rec.size)] !== 0) return;
+      play(c, 'human');
     });
     bh.addEventListener('mouseleave', function () { hoverGhost(null); if (G && G.preview) { G.preview = null; renderBoard(); } });
     var hov = window.matchMedia && window.matchMedia('(hover: hover)').matches;
     if (hov) bh.addEventListener('mousemove', function (e) { var t = e.target.closest ? e.target.closest('[data-c]') : null; var c = t ? t.getAttribute('data-c') : null; if (c !== G.hovCell) { G.hovCell = c; hoverGhost(c); } });
-    var sb = root.querySelector('#ar-snd');
-    sb.onclick = function () { var on = !soundOn(); setSound(on); sb.innerHTML = SPEAKER(soundOn()); sb.setAttribute('aria-pressed', String(soundOn())); };
     if (G.mode === 'online') {
       root.querySelector('#ar-chatf').onsubmit = function (e) { e.preventDefault(); var i = root.querySelector('#ar-chatin'); sendChat(i.value); i.value = ''; };
       root.querySelector('#ar-resync').onclick = function () { if (N && N.room) { try { N.room.send({ t: 'sync', game: G.rec }); N.status = 'Sync sent'; } catch (e) { /* ignore */ } renderChat(); } };
     }
-    G.lastSig = null; G.insBuilt = false; G.hovCell = null;
+    G.lastSig = null; G.insBuilt = false; G.hovCell = null; G.amb = null;
   }
   function renderAll() {
     if (!G || view !== 'game' || !root || !root.querySelector('#ar-board')) return;
-    renderBars(); renderAdv(); renderBoard(); renderStatus(); renderOver(); renderActions(); renderInsights(); renderMoves(); renderChat(); renderBubble();
+    renderBars(); renderAdv(); renderBoard(); renderStatus(); renderOver(); renderMenu(); renderMbar(); renderInsights(); renderMoves(); renderChat(); renderBubble(); renderSheet();
   }
+  function renderActions() { renderMenu(); renderMbar(); }
   function barHTML(col) {
     var p = G.rec.players[NAME[col]], active = !G.over && toMove() === col, s = seatOf(col);
-    var sub = s === 'bot' ? (LEVELS[G.level] || LEVELS[2]).desc + ' bot' : s === 'remote' ? 'online' : G.mode === 'local' ? (col === 1 ? 'top to bottom' : 'left to right') : '';
+    var sub = s === 'bot' ? (LEVELS[G.level] || LEVELS[2]).desc + ' bot' : s === 'remote' ? 'online' : G.mode === 'local' ? (col === 1 ? 'top to bottom' : 'left to right') : (col === 1 ? 'Red, top to bottom' : 'Blue, left to right');
     var name = s === 'bot' ? botName(G.level) : p.name;
     var thinking = active && (s === 'bot' && G.botThinking) ? '<span class="ar-dots" aria-label="thinking"><i></i><i></i><i></i></span>' : '';
     var res = G.over && G.rec.result && G.rec.result.winner === NAME[col] ? '<span class="ar-won">won</span>' : '';
     var av = s === 'bot' ? avatar(G.level, 30) : '';
-    return '<div class="ar-pb ' + NAME[col] + (active ? ' ar-active' : '') + '">' + (av ? '<span class="ar-pav ' + NAME[col] + '">' + av + '</span>' : dot(col)) +
-      '<div class="ar-pn"><b>' + esc(name) + '</b>' + (sub ? '<small>' + sub + '</small>' : '') + thinking + res + '</div>' +
-      (G.clockOn ? '<div class="ar-clock' + (active ? ' ar-run' : '') + '" id="ar-clock-' + col + '">' + fmt(remaining(col)) + '</div>' : '') + '</div>';
+    var clk = '';
+    if (G.clockOn) {
+      var r = remaining(col), init = G.rec.clock.initialMs;
+      clk = '<div class="ar-clock' + (active ? ' ar-run' : '') + (active && r < lowAt() ? ' ar-low' : '') + '" id="ar-clock-' + col + '">' + fmt(r) + '</div>' +
+        '<i class="ar-cbar" aria-hidden="true"><b id="ar-cbar-' + col + '" class="' + NAME[col] + '" style="transform:scaleX(' + Math.max(0, Math.min(1, r / init)).toFixed(4) + ')"></b></i>';
+    }
+    return '<div class="ar-pr ' + NAME[col] + (active ? ' ar-active' : '') + (G.clockOn ? ' ar-hasclock' : '') + '">' + (av ? '<span class="ar-pav ' + NAME[col] + '">' + av + '</span>' : '<span class="ar-pdot">' + dot(col) + '</span>') +
+      '<div class="ar-pn"><b>' + esc(name) + '</b>' + (sub ? '<small>' + sub + '</small>' : '') + thinking + res + '</div>' + clk + '</div>';
   }
   function renderBars() {
-    var v = viewer();
-    root.querySelector('#ar-pb-top').innerHTML = barHTML(3 - v);
-    root.querySelector('#ar-pb-bot').innerHTML = barHTML(v);
+    var v = viewer(), top = $('#ar-pb-top'), bot = $('#ar-pb-bot'); if (!top) return;
+    var a = barHTML(3 - v), b = barHTML(v);
+    if (top.__h !== a) { top.__h = a; top.innerHTML = a; }
+    if (bot.__h !== b) { bot.__h = b; bot.innerHTML = b; }
   }
   function curEval() {
     var ply = G.rec.moves.length;
@@ -1025,8 +1241,8 @@
       }
       if (G.advPly !== G.rec.moves.length || G.advPrev === undefined) { G.advPrev = e; G.advPly = G.rec.moves.length; }
     }
-    el.querySelector('.ar-adv-l.red').textContent = 'Red ' + pct(e);
-    el.querySelector('.ar-adv-l.blue').textContent = pct(1 - e) + ' Blue';
+    el.querySelector('.ar-adv-l.red').textContent = pct(e);
+    el.querySelector('.ar-adv-l.blue').textContent = pct(1 - e);
     var ks = Object.keys(G.evals).map(Number).sort(function (a, b) { return a - b; }), n = Math.max(G.rec.moves.length, 1);
     var pts = ks.map(function (k) { return (k / n * 100).toFixed(1) + ',' + (20 - G.evals[k] * 20).toFixed(1); });
     var sp = el.querySelector('.ar-spark');
@@ -1035,7 +1251,7 @@
   }
   function boardOpts() {
     var g = G.rec, n = g.size, p = pos(), w = C.winner(p.board, n), mine = myTurn();
-    var o = { cols: n, rows: n, board: p.board, edges: { top: 'red', bottom: 'red', left: 'blue', right: 'blue' }, cls: 'ar-b' + (G.over ? ' ar-done' : '') + endCls(w),
+    var o = { cols: n, rows: n, board: p.board, edges: { top: 'red', bottom: 'red', left: 'blue', right: 'blue' }, cls: 'ar-b' + (G.over ? ' ar-done' + (hasReview() ? ' ar-toreview' : '') : '') + endCls(w),
       last: p.last ? idxOf(p.last, n) : null, path: w ? C.winPath(p.board, n, w) : null, clickable: mine, ghost: [], dots: [], hint: G.hint, scale: 2.2 };
     var T = G.thinkPly === g.moves.length ? G.think : null, col = p.toMove;
     if (!G.over && insightsOn() && T && seatOf(col) === 'human') {
@@ -1055,50 +1271,116 @@
     return o;
   }
   function endCls(w) {
-    var E = G.endFx; if (!G.over || !E) return '';
+    var E = G.endFx; if (!G.over || !E || E.fx) return '';
     var c = ' ar-dim-' + NAME[3 - E.colour];
-    if (w) c += (E.phase === 'live' ? ' ar-cele' : ' ar-celed') + ' ar-cele-' + NAME[w] + (E.kind === 'lose' ? ' ar-quiet' : '');
+    if (w) c += (E.phase === 'live' && !E.fx ? ' ar-cele' : ' ar-celed') + ' ar-cele-' + NAME[w] + (E.kind === 'lose' ? ' ar-quiet' : '');
     return c;
   }
   function renderBoard(force) {
     var host = root && root.querySelector('#ar-board'); if (!host || !G) return;
-    var o = boardOpts(), sig = JSON.stringify([G.rec.moves.length, o.ghost, o.dots, o.heat, o.hint, o.clickable, o.path, G.over]);
+    var o = boardOpts(), sig = JSON.stringify([G.rec.moves.length, o.ghost, o.dots, o.heat, o.hint, o.clickable, o.path, G.over, o.cls]);
     if (!force && sig === G.lastSig) return;
     G.lastSig = sig;
     if (G.fresh >= 0) { o.fresh = G.fresh; G.fresh = -1; }
     host.innerHTML = '<div class="boardwrap">' + window.HexBoard.svg(o) + '</div>';
+    var sv = host.querySelector('svg.board'); if (sv && G.over && hasReview()) sv.setAttribute('aria-label', 'Hex board. Click to review the game.');
     syncFx();
     if (G.hovCell) hoverGhost(G.hovCell);
   }
   function renderStatus() {
     var el = root && root.querySelector('#ar-status'); if (!el || !G) return;
     var col = toMove(), s = seatOf(col), t;
-    if (G.over) t = '';
+    if (G.over) t = hasReview() ? '<span class="ar-muted ar-small">Click a stone or a move to replay the game in Review.</span>' : '';
     else if (G.mode === 'online' && N && !N.open) t = '<span class="ar-warn">' + esc(N.status || 'Not connected') + '</span>';
     else if (s === 'bot') t = '<span class="ar-muted">' + esc(botName(G.level)) + ' is thinking…</span>';
     else if (s === 'remote') t = '<span class="ar-muted">Waiting for ' + esc(G.rec.players[NAME[col]].name) + '…</span>';
     else t = '<b>' + (G.mode === 'local' ? CAP[col] + ' to move' : 'Your move') + '</b> <span class="ar-muted">&middot; ' + (col === 1 ? 'join top and bottom' : 'join left and right') + '</span>';
     if (!G.over && s === 'human' && G.rec.swap && G.rec.moves.length === 1) {
       var f = C.parseCell(G.rec.moves[0].m);
-      t += '<p class="ar-swapnote">You may swap: Red\'s first stone becomes yours, mirrored to ' + C.cellName(f.r, f.c) + '. Worth it when the opening is strong, such as a centre stone.</p>';
+      t += '<div class="ar-swaprow"><button type="button" class="ar-btn ar-btn-p ar-btn-sm" data-a="swap" title="Shortcut: S">Swap</button><span class="ar-swapnote">or play a stone. Swapping makes Red\'s stone yours, mirrored to ' + C.cellName(f.r, f.c) + '.</span></div>';
     }
     if (G.flash) t += '<p class="ar-flash">' + G.flash + '</p>';
-    el.innerHTML = t;
+    if (el.__h !== t) { el.__h = t; el.innerHTML = t; }
   }
-  function renderActions() {
-    var el = root && root.querySelector('#ar-actions'); if (!el || !G) return;
-    var h = '', mine = myTurn();
-    if (G.over) { el.innerHTML = ''; return; }
-    if (mine && G.rec.swap && G.rec.moves.length === 1) h += '<button class="ar-btn ar-btn-p" data-a="swap">Swap</button>';
-    if (canUndo()) h += '<button class="ar-link" data-a="undo"' + (G.rec.moves.length ? '' : ' disabled') + ' title="Shortcut: U">Take back</button>';
-    var armed = G.resignArm && now() - G.resignArm < 3000;
-    h += '<button class="ar-link ar-link-bad' + (armed ? ' ar-armed' : '') + '" data-a="resign">' + (armed ? 'Click again to resign' : 'Resign') + '</button>';
-    h += '<button class="ar-link" data-a="new" title="Shortcut: N">New game</button>';
-    el.innerHTML = h;
-    el.querySelectorAll('[data-a]').forEach(function (b) {
-      var a = b.getAttribute('data-a');
-      b.onclick = function () { ({ swap: function () { play('swap', 'human'); }, undo: undo, resign: resign, 'new': toSetup })[a](); };
-    });
+  function mbtn(a, label, o) {
+    o = o || {};
+    return '<button type="button" class="' + (o.cls || 'ar-link') + '" data-a="' + a + '"' + (o.dis ? ' disabled' : '') + (o.title ? ' title="' + o.title + '"' : '') + (o.aria ? ' aria-label="' + o.aria + '"' : '') + '>' + label + '</button>';
+  }
+  function resignLabel() { return canAbort() ? 'Abort' : armed(G.resignArm) ? 'Confirm resign' : 'Resign'; }
+  function canNew() { return G.over || G.mode === 'coach' || G.mode === 'local' || canAbort(); }
+  function renderMenu() {
+    var el = $('#ar-menu'); if (!el || !G) return;
+    var h = '<div class="ar-menu-a">';
+    if (!G.over) {
+      if (insightsOn()) h += mbtn('hint', 'Hint', { dis: !myTurn(), title: 'Shortcut: H or Space' });
+      if (canUndo()) h += mbtn('undo', 'Take back', { dis: !G.rec.moves.length, title: 'Shortcut: U' });
+      h += mbtn('resign', resignLabel(), { cls: 'ar-link ar-link-bad' + (armed(G.resignArm) ? ' ar-armed' : ''), title: canAbort() ? 'Nothing is recorded before your first move' : 'Click twice to resign' });
+      if (canNew()) h += mbtn('new', 'New game', { title: 'Shortcut: N' });
+    } else h += mbtn('new', 'New game', { title: 'Shortcut: N' });
+    h += '</div><div class="ar-menu-i">' +
+      mbtn('menu', ICON.gear, { cls: 'ar-icon', aria: 'Game settings', title: 'Game settings' }) +
+      mbtn('sound', SPEAKER(soundOn()), { cls: 'ar-icon ar-snd', aria: soundOn() ? 'Sound on' : 'Sound off', title: 'Sound (M)' }) +
+      mbtn('help', '?', { cls: 'ar-icon ar-qm', aria: 'Keyboard shortcuts', title: 'Keyboard shortcuts (?)' }) + '</div>';
+    if (el.__h !== h) { el.__h = h; el.innerHTML = h; }
+  }
+  /* phones: a sticky slim bar under the board with the clock of the side to move and the main actions */
+  function renderMbar() {
+    var el = $('#ar-mbar'); if (!el || !G) return;
+    var h = '';
+    if (G.over) {
+      var on = G.mode === 'online';
+      h += mbtn('again', on ? (N && N.rematchAsked ? 'Accept rematch' : N && N.rematchMine ? 'Rematch offered' : 'Rematch') : 'Play again', { cls: 'ar-btn ar-btn-p', dis: on && (!N || !N.open || (N.rematchMine && !N.rematchAsked)) });
+      if (hasReview()) h += mbtn('review', 'Review', { cls: 'ar-btn' });
+      if (nextLevel()) h += mbtn('next', 'Next &uarr;', { cls: 'ar-btn', title: 'Play ' + botName(nextLevel()) });
+    } else {
+      if (G.clockOn) { var tm = toMove(); h += '<span class="ar-mclock ' + NAME[tm] + '" id="ar-mclock">' + dot(tm) + '<b>' + fmt(remaining(tm)) + '</b></span>'; }
+      if (canNew()) h += mbtn('new', 'New');
+      if (canUndo()) h += mbtn('undo', 'Undo', { dis: !G.rec.moves.length });
+      h += mbtn('resign', canAbort() ? 'Abort' : armed(G.resignArm) ? 'Confirm' : 'Resign', { cls: 'ar-link ar-link-bad' + (armed(G.resignArm) ? ' ar-armed' : '') });
+    }
+    h += mbtn('menu', ICON.menu + '<span>Menu</span>', { cls: 'ar-link ar-mmenu', aria: 'Menu' });
+    if (el.__h !== h) { el.__h = h; el.innerHTML = h; }
+  }
+  /* the game menu: actions (phones) and in-game settings; a side drawer on desktop, a bottom sheet on phones */
+  function renderSheet(anim) {
+    var box = $('#ar-sheetbox'); if (!box || !G) return;
+    if (!sheet) { if (box.innerHTML) { box.innerHTML = ''; box.__h = null; } return; }
+    var acts = '';
+    if (G.over) {
+      acts += mbtn('again', G.mode === 'online' ? 'Rematch' : 'Play again', { cls: 'ar-btn ar-btn-p' });
+      if (nextLevel()) acts += mbtn('next', 'Next opponent: ' + esc(botName(nextLevel())) + ' &uarr;', { cls: 'ar-btn' });
+      if (hasReview()) acts += mbtn('review', 'Review game', { cls: 'ar-btn' });
+      acts += mbtn('share', 'Copy link', { cls: 'ar-btn' });
+    } else {
+      if (insightsOn()) acts += mbtn('hint', 'Hint', { cls: 'ar-btn', dis: !myTurn() });
+      if (canUndo()) acts += mbtn('undo', 'Take back', { cls: 'ar-btn', dis: !G.rec.moves.length });
+      if (canNew()) acts += mbtn('new', 'New game', { cls: 'ar-btn' });
+      acts += mbtn('resign', resignLabel(), { cls: 'ar-btn ar-btn-bad' });
+    }
+    var set = '';
+    if (hasCoachPanel()) set += '<div class="ar-sheet-row"><span>Coach</span>' + seg('coachlv', COACH, coachLevel(), 'ar-seg-s') + '</div>';
+    if (insightsOn()) set += '<label class="ar-check"><input type="checkbox" data-show="adv"' + (P.show.adv ? ' checked' : '') + '> Advantage bar</label><label class="ar-check"><input type="checkbox" data-show="heat"' + (P.show.heat ? ' checked' : '') + '> Heat map of candidate moves</label>';
+    if (hasBot()) set += '<label class="ar-check"><input type="checkbox" id="ar-gchat"' + (P.chat ? ' checked' : '') + '> Opponent chat</label>';
+    set += '<label class="ar-check"><input type="checkbox" id="ar-gsound"' + (soundOn() ? ' checked' : '') + '> Sound</label>';
+    var h = '<div class="ar-scrim" data-a="closesheet"></div><aside class="ar-drawer ar-gsheet' + (anim ? ' ar-anim' : '') + '" role="dialog" aria-label="Game menu"><div class="ar-drawer-h"><h2>Game</h2>' + mbtn('closesheet', ICON.close, { cls: 'ar-icon', aria: 'Close' }) + '</div>' +
+      '<div class="ar-drawer-b"><div class="ar-sheet-acts">' + acts + '</div><div class="ar-sheet-set">' + set + '</div>' +
+      '<p class="ar-sheet-foot">' + mbtn('settings', 'Change game settings') + mbtn('help', 'Keyboard shortcuts') + '</p></div></aside>';
+    if (box.__h === h) return;
+    box.__h = h; box.innerHTML = h;
+    box.querySelectorAll('.ar-seg[data-key="coachlv"] button').forEach(function (b) { b.onclick = function () { setCoach(b.getAttribute('data-v')); }; });
+    if (anim) { var f = box.querySelector('.ar-drawer .ar-btn, .ar-drawer button'); if (f) { try { f.focus({ preventScroll: true }); } catch (e) { /* ignore */ } } }
+  }
+  function toggleHelp(force) {
+    helpOpen = typeof force === 'boolean' ? force : !helpOpen;
+    var old = root && root.querySelector('.ar-help'); if (old) old.remove();
+    if (!helpOpen || !root) return;
+    var rows = view === 'game'
+      ? [['H / Space', 'Hint (when coaching is on)'], ['U', 'Take back'], ['S', 'Swap, when offered'], ['N', 'New game'], ['R / Enter', 'Play again, after the game'], ['&larr; &rarr;', 'Review the finished game'], ['M', 'Sound on or off'], ['Esc', 'Close menus']]
+      : [['Enter / Space', 'Play with these settings'], ['C', 'Change settings'], ['Esc', 'Close the settings']];
+    var d = document.createElement('div'); d.className = 'ar-help'; d.setAttribute('role', 'dialog'); d.setAttribute('aria-label', 'Keyboard shortcuts');
+    d.innerHTML = '<div class="ar-help-c"><div class="ar-drawer-h"><h2>Shortcuts</h2><button type="button" class="ar-icon" data-hclose="1" aria-label="Close">' + ICON.close + '</button></div><dl>' + rows.map(function (r) { return '<dt><kbd>' + r[0] + '</kbd></dt><dd>' + r[1] + '</dd>'; }).join('') + '</dl></div>';
+    d.addEventListener('click', function (e) { if (e.target === d || (e.target.closest && e.target.closest('[data-hclose]'))) toggleHelp(false); });
+    root.appendChild(d);
   }
   function setCoach(v) {
     setCoachLevel(v);
@@ -1108,44 +1390,26 @@
   }
   function renderOver() {
     var el = root && root.querySelector('#ar-over'); if (!el || !G) return;
-    if (!G.over || !G.rec.result) { el.innerHTML = ''; el.className = 'ar-over'; el.__sig = null; return; }
+    if (!G.over || !G.rec.result || !G.revealed) { if (el.innerHTML) el.innerHTML = ''; el.className = 'ar-over'; el.__sig = null; return; }
     var r = G.rec.result, wc = r.winner === 'red' ? 1 : 2, youLose = G.mode !== 'local' && wc !== G.human;
-    var E = G.endFx || endStory(wc, r.reason);
-    var sig = JSON.stringify([G.rec.id, r, G.mode === 'online' && N ? [N.rematchAsked, N.rematchMine, N.open] : 0, canUndo(), G.ratingDelta]);
+    var E = G.endFx || endStory(wc, r.reason), nl = nextLevel();
+    var sig = JSON.stringify([G.rec.id, r, G.mode === 'online' && N ? [N.rematchAsked, N.rematchMine, N.open] : 0, canUndo(), G.ratingDelta, nl]);
     if (el.__sig === sig && el.innerHTML) return;
     el.__sig = sig;
     var first = !G.cardShown; G.cardShown = true;
     var d = G.ratingDelta, hasRd = d !== null && d !== undefined;
     var rd = hasRd ? ' <span class="ar-rd ' + (d >= 0 ? 'up' : 'down') + '">Rating <b class="ar-rnum">' + P.rating + '</b> ' + (d >= 0 ? '+' : '&minus;') + Math.abs(d) + '</span>' : '';
-    var hasRev = !!(window.DojoViews && window.DojoViews.review);
-    var rm = '';
-    if (G.mode === 'online') rm = N && N.rematchAsked ? '<button class="ar-btn ar-btn-o" data-o="rematch">Accept rematch</button>' : N && N.rematchMine ? '<button class="ar-link" disabled>Rematch offered…</button>' : '<button class="ar-link" data-o="rematch"' + (N && N.open ? '' : ' disabled') + '>Rematch</button>';
-    else rm = '<button class="ar-link" data-o="rematch">' + (G.mode !== 'local' ? 'Rematch, colours swapped' : 'Rematch') + '</button>';
+    var again;
+    if (G.mode === 'online') again = N && N.rematchAsked ? mbtn('again', 'Accept rematch', { cls: 'ar-btn ar-btn-p' }) : N && N.rematchMine ? mbtn('again', 'Rematch offered&hellip;', { cls: 'ar-btn', dis: true }) : mbtn('again', 'Rematch', { cls: 'ar-btn ar-btn-p', dis: !(N && N.open) });
+    else again = mbtn('again', 'Play again <kbd>Enter</kbd>', { cls: 'ar-btn ar-btn-p', title: 'Same settings (Enter or R)' });
     var quote = E.line ? '<div class="ar-quote">' + (hasBot() ? '<span class="ar-qav">' + avatar(G.level, 26) + '</span>' : '') + '<p><q>' + esc(E.line) + '</q> <span class="ar-muted">&mdash; ' + esc(botName(G.level)) + '</span></p></div>' : '';
     var extras = (E.unlock ? '<p class="ar-unlock">' + HEXTICK + esc(E.unlock) + '</p>' : '') + (E.streak && !E.unlock ? '<p class="ar-unlock ar-unlock-s">' + esc(E.streak) + '</p>' : '');
     el.className = 'ar-over on ' + (youLose ? 'lose' : 'win') + ' ' + r.winner + ' ar-r-' + r.reason + (first ? ' ar-enter' : '');
-    el.style.setProperty('--d', (first ? E.delay || 0 : 0) + 'ms');
     el.innerHTML = '<div class="ar-over-t"><span class="ar-over-bar ' + r.winner + '"></span>' + esc(E.head) + '</div><p class="ar-over-s">' + esc(E.sub) + rd + '</p>' + quote + extras +
-      (youLose && G.mode !== 'online' ? '<p class="ar-over-tip">Review shows the move where the game turned.</p>' : '') +
-      '<div class="ar-row">' + (hasRev ? '<button class="ar-btn ar-btn-p" data-o="review">Review the game</button>' : '<button class="ar-btn" disabled title="Review module not loaded">Review</button>') + rm +
-      (G.mode === 'coach' && canUndo() ? '<button class="ar-link" data-o="undo">Take back</button>' : '') +
-      '<button class="ar-link" data-o="share">Copy link</button><button class="ar-link" data-o="new">New game</button></div>';
-    if (first) setTimeout(function () { if (!el.isConnected || !G || !G.over) return; var rc = el.getBoundingClientRect(); if (rc.bottom > window.innerHeight) { try { el.scrollIntoView({ block: 'nearest', behavior: reduced() ? 'auto' : 'smooth' }); } catch (e) { /* ignore */ } } }, (E.delay || 0) + 120);
-    if (first && hasRd) countUp(el.querySelector('.ar-rnum'), P.rating - d, P.rating, (E.delay || 0) + 350);
-    if (first && !reduced()) setTimeout(function () { var b = el.querySelector('[data-o="review"]'); if (b && G && G.over && !document.activeElement.closest('input,textarea')) { try { b.focus({ preventScroll: true }); } catch (e) { /* ignore */ } } }, (E.delay || 0) + 500);
-    el.querySelectorAll('[data-o]').forEach(function (b) {
-      b.onclick = function () {
-        var a = b.getAttribute('data-o');
-        if (a === 'review') api.show('review', { game: G.rec });
-        else if (a === 'rematch') rematch();
-        else if (a === 'undo') undo();
-        else if (a === 'new') toSetup();
-        else if (a === 'share') {
-          var link = shareLink(G.rec);
-          try { navigator.clipboard.writeText(link).then(function () { b.textContent = 'Link copied'; }, function () { window.prompt('Copy this link', link); }); } catch (e) { window.prompt('Copy this link', link); }
-        }
-      };
-    });
+      '<div class="ar-over-a">' + again +
+      (nl ? mbtn('next', 'Next opponent: ' + esc(botName(nl)) + ' &uarr;', { cls: 'ar-btn ar-btn-o', title: LEVELS[nl].desc + ' strength' }) : '') +
+      (hasReview() ? mbtn('review', youLose && G.mode !== 'online' ? 'Review: where it turned' : 'Review game', { cls: 'ar-btn', title: 'Or press the arrow keys' }) : '') + '</div>' +
+      '<div class="ar-row ar-over-l">' + mbtn('settings', 'Change settings') + (G.mode === 'coach' && canUndo() ? mbtn('undo', 'Take back') : '') + mbtn('share', 'Copy link') + '</div>';
   }
   function shareLink(rec) {
     var j = JSON.stringify({ s: rec.size, w: rec.swap ? 1 : 0, m: rec.moves.map(function (x) { return x.m; }).join(',') });
@@ -1160,22 +1424,17 @@
   }
   function renderInsights() {
     var box = root && root.querySelector('#ar-ins'); if (!box || !G) return;
+    box.style.display = G.over ? 'none' : '';
+    if (G.over) return;
     if (!G.insBuilt) {
-      box.innerHTML = '<div class="ar-ins-h"><h3>Coach</h3>' + seg('coachlv', COACH, coachLevel(), 'ar-seg-s') +
-        '<button type="button" class="ar-icon" id="ar-cog" aria-label="Display settings" aria-expanded="false" title="Display settings">' + ICON.gear + '</button>' +
-        '<div class="ar-pop" id="ar-pop" hidden><label class="ar-check"><input type="checkbox" data-show="adv"> Advantage bar</label><label class="ar-check"><input type="checkbox" data-show="heat"> Heat map of candidate moves</label></div></div>' +
+      box.innerHTML = '<div class="ar-ins-h"><h3>Coach</h3>' + seg('coachlv', COACH, coachLevel(), 'ar-seg-s') + '</div>' +
         '<div class="ar-prog"><i id="ar-think-prog"></i></div>' +
         '<div class="ar-ins-b"><p class="ar-fb" id="ar-fb"></p><div class="ar-best" id="ar-best"></div><p class="ar-opp" id="ar-opp"></p>' +
         '<details class="ar-moreins" id="ar-moreins"><summary>More</summary><div id="ar-alt"></div></details><p class="ar-off" id="ar-off"></p></div>';
       box.addEventListener('click', function (e) {
         var sb = e.target.closest('.ar-seg[data-key="coachlv"] button');
         if (sb) { setCoach(sb.getAttribute('data-v')); return; }
-        if (e.target.closest('#ar-cog')) { var pop = box.querySelector('#ar-pop'), cog = box.querySelector('#ar-cog'); pop.hidden = !pop.hidden; cog.setAttribute('aria-expanded', String(!pop.hidden)); return; }
         var r = e.target.closest('[data-pv]'); if (r) { G.preview = G.preview ? null : r.getAttribute('data-pv').split(','); renderBoard(); }
-      });
-      box.addEventListener('change', function (e) {
-        var k = e.target.getAttribute && e.target.getAttribute('data-show'); if (!k) return;
-        P.show[k] = e.target.checked; savePrefs(); G.lastSig = null; renderAdv(); renderBoard();
       });
       box.addEventListener('mouseover', function (e) { var r = e.target.closest('[data-pv]'); if (r && window.matchMedia('(hover: hover)').matches) { var pv = r.getAttribute('data-pv').split(','); if (!G.preview || G.preview.join() !== pv.join()) { G.preview = pv; renderBoard(); } } });
       box.addEventListener('mouseout', function (e) { var r = e.target.closest('[data-pv]'); if (r && !r.contains(e.relatedTarget) && G.preview && window.matchMedia('(hover: hover)').matches) { G.preview = null; renderBoard(); } });
@@ -1183,12 +1442,10 @@
     }
     var lv = coachLevel(), on = lv !== 'off', full = lv === 'full';
     box.querySelectorAll('.ar-seg[data-key="coachlv"] button').forEach(function (b) { var v = b.getAttribute('data-v') === lv; b.classList.toggle('on', v); b.setAttribute('aria-pressed', String(v)); });
-    box.querySelectorAll('[data-show]').forEach(function (c) { c.checked = !!P.show[c.getAttribute('data-show')]; });
     box.classList.toggle('ar-coach-off', !on);
     var set = function (id, show, html) { var e = box.querySelector(id); e.style.display = show ? '' : 'none'; if (show && e.__h !== html) { e.__h = html; e.innerHTML = html; } };
     set('#ar-off', !on, COACH_NOTE.off + ' Review shows every mistake once the game is over.');
     var ply = G.rec.moves.length, col = toMove(), T = G.thinkPly === ply ? G.think : null, humanTurn = seatOf(col) === 'human' && !G.over;
-    // grade of your last move
     var fb = G.fb, fbHtml = '';
     if (fb && fb.cls === 'pending') fbHtml = '<span class="ar-spin"></span> ' + esc(fb.text);
     else if (fb && fb.cls && GRADE[fb.cls]) fbHtml = (fb.brilliant ? HEXTICK : '') + '<span class="ar-g ar-g-' + fb.cls + '">' + (fb.brilliant ? 'Best, and the only one' : GRADE[fb.cls][0]) + '</span> &mdash; ' + esc(fb.text);
@@ -1198,10 +1455,8 @@
       fb.animDone = true; var fe = box.querySelector('#ar-fb');
       fe.classList.remove('ar-fl', 'ar-shake'); void fe.offsetWidth; fe.classList.add(fb.anim);
     }
-    // best move: one line
     var b0 = T && T.best && T.best[0], bestHtml;
-    if (G.over) bestHtml = '';
-    else if (!humanTurn) bestHtml = '<p class="ar-muted">' + (seatOf(col) === 'bot' ? 'Waiting for ' + esc(botName(G.level)) + '.' : 'Waiting for your turn.') + '</p>';
+    if (!humanTurn) bestHtml = '<p class="ar-muted">' + (seatOf(col) === 'bot' ? 'Waiting for ' + esc(botName(G.level)) + '.' : 'Waiting for your turn.') + '</p>';
     else if (!b0) bestHtml = '<p class="ar-muted">Reading the position…</p>';
     else {
       var pv = (b0.pv && b0.pv.length ? b0.pv : [b0.cell]).slice(0, 6);
@@ -1209,10 +1464,8 @@
         '<span class="ar-wc" title="' + (G.mode === 'local' ? CAP[col] : 'Your') + ' winning chance with this move">' + pct(b0.winrate) + '</span></div>';
     }
     set('#ar-best', on && !!bestHtml, bestHtml);
-    // opponent's main idea (Full)
     var t0 = T && T.threats && T.threats[0], oc = 3 - col;
     set('#ar-opp', on && full && humanTurn && !!t0, t0 ? dot(oc) + ' ' + CAP[oc] + ' wants <b class="ar-cellname">' + esc(t0.cell) + '</b>' + (b0 && b0.cell === t0.cell ? ' too, so take it first.' : '.') : '');
-    // the rest, behind "More"
     var alt = '';
     if (humanTurn && T) {
       var bl = (T.best || []).slice(1, 3);
@@ -1230,17 +1483,18 @@
   }
   function renderMoves() {
     var el = root && root.querySelector('#ar-moves'); if (!el || !G) return;
-    var mv = G.rec.moves, h = '';
+    var mv = G.rec.moves, h = '', over = G.over && hasReview();
     for (var i = 0; i < mv.length; i += 2) {
       h += '<li><span class="ar-mn">' + (i / 2 + 1) + '</span>' + mcell(i) + (mv[i + 1] ? mcell(i + 1) : '<span></span>') + '</li>';
     }
-    el.innerHTML = h ? '<ol>' + h + '</ol>' : '<span class="ar-muted ar-small">No moves yet.</span>';
-    el.scrollTop = el.scrollHeight;
+    h = h ? '<ol>' + h + '</ol>' : '<span class="ar-muted ar-small">No moves yet.</span>';
+    if (el.__h !== h) { el.__h = h; el.innerHTML = h; el.scrollTop = el.scrollHeight; }
+    el.classList.toggle('ar-moves-rv', over);
     var meta = root.querySelector('#ar-meta');
-    if (meta) meta.textContent = G.rec.size + '×' + G.rec.size + (G.rec.swap ? ' · swap' : '') + ' · ' + tcLabel(G.rec.clock);
+    if (meta) meta.innerHTML = over ? '<button type="button" class="ar-link ar-revhint" data-a="review" title="Or click any move">Review &rsaquo;</button>' : esc(G.rec.size + '×' + G.rec.size + (G.rec.swap ? ' · swap' : '') + ' · ' + tcLabel(G.rec.clock));
     function mcell(k) {
-      var g = insightsOn() ? G.grades[k + 1] : null, mark = g && GRADE[g] ? GRADE[g][1] : '';
-      return '<span class="ar-mc ' + (k % 2 ? 'blue' : 'red') + (k === mv.length - 1 ? ' ar-last' : '') + '">' + esc(mv[k].m) + (mark ? '<i class="ar-gi ar-g-' + g + '" title="' + GRADE[g][0] + '">' + mark + '</i>' : '') + '</span>';
+      var g = insightsOn() ? G.grades[k + 1] : null, mark = g && GRADE[g] ? GRADE[g][1] : '', tag = over ? 'button type="button"' : 'span';
+      return '<' + tag + ' class="ar-mc ' + (k % 2 ? 'blue' : 'red') + (k === mv.length - 1 ? ' ar-last' : '') + '"' + (over ? ' data-ply="' + (k + 1) + '" title="Review from move ' + (k + 1) + '"' : '') + '>' + esc(mv[k].m) + (mark ? '<i class="ar-gi ar-g-' + g + '" title="' + GRADE[g][0] + '">' + mark + '</i>' : '') + '</' + (over ? 'button' : 'span') + '>';
     }
   }
   function renderChat() {
@@ -1269,12 +1523,35 @@
     if (!root || !root.classList.contains('on') || e.ctrlKey || e.metaKey || e.altKey) return;
     var t = e.target && e.target.tagName; if (t === 'INPUT' || t === 'TEXTAREA' || t === 'SELECT' || (e.target && e.target.isContentEditable)) return;
     if (document.querySelector('dialog[open]')) return;
-    var k = e.key.toLowerCase();
+    var k = e.key, kl = k.toLowerCase(), onBtn = t === 'BUTTON' || t === 'SUMMARY' || t === 'A';
+    if (k === 'Escape') {
+      if (helpOpen) { toggleHelp(false); return; }
+      if (view === 'game' && sheet) { closeSheet(); return; }
+      if (view === 'setup' && drawer) { closeDrawer(); return; }
+      return;
+    }
+    if (k === '?') { e.preventDefault(); toggleHelp(); return; }
+    if (helpOpen) return;
     if (view === 'game' && G) {
-      if (k === ' ') { e.preventDefault(); hint(); }
-      else if (k === 'u') undo();
-      else if (k === 'n' && (G.over || G.mode === 'coach' || G.mode === 'local')) toSetup();
-    } else if (view === 'setup' && k === 'enter' && t !== 'BUTTON') { var b = root.querySelector('#ar-start'); if (b) b.click(); }
+      if (sheet) return;
+      if (G.over) {
+        if ((k === 'Enter' && !onBtn) || kl === 'r') { e.preventDefault(); playAgain(); }
+        else if (k === 'ArrowLeft') { e.preventDefault(); openReview(G.rec.moves.length - 1); }
+        else if (k === 'ArrowRight') { e.preventDefault(); openReview(G.rec.moves.length); }
+        else if (kl === 'n') newFromGame();
+        else if (kl === 'm') ACT.sound();
+        return;
+      }
+      if ((k === ' ' && !onBtn) || kl === 'h') { e.preventDefault(); hint(); }
+      else if (kl === 'u') undo();
+      else if (kl === 's' && myTurn() && G.rec.swap && G.rec.moves.length === 1) play('swap', 'human');
+      else if (kl === 'n' && canNew()) newFromGame();
+      else if (kl === 'm') ACT.sound();
+    } else if (view === 'setup') {
+      if (drawer) { if (k === 'Enter' && !onBtn) { e.preventDefault(); var dp = root.querySelector('#ar-dplay'); if (dp) dp.click(); } return; }
+      if ((k === 'Enter' || k === ' ') && !onBtn) { var b = root.querySelector('#ar-start'); if (b) { e.preventDefault(); b.click(); } }
+      else if (kl === 'c') { var c = root.querySelector('#ar-change'); if (c) c.click(); }
+    }
   }
 
   /* ---------- view registration ---------- */
@@ -1282,10 +1559,6 @@
   function bindOnce() {
     if (bound) return; bound = true;
     document.addEventListener('keydown', onKey);
-    document.addEventListener('click', function (e) { // close the coach display popover on an outside click
-      var pop = root && root.querySelector('#ar-pop');
-      if (pop && !pop.hidden && !(e.target.closest && e.target.closest('#ar-pop, #ar-cog'))) { pop.hidden = true; var cg = root.querySelector('#ar-cog'); if (cg) cg.setAttribute('aria-expanded', 'false'); }
-    });
     document.addEventListener('visibilitychange', onVis);
     window.addEventListener('resize', function () { if (G && view === 'game') syncFx(); });
     ticker = setInterval(tick, 100);
@@ -1294,21 +1567,39 @@
     root.addEventListener('click', function (e) {
       if (view !== 'setup') return;
       var md = e.target.closest('[data-mode]');
-      if (md && !md.disabled) { P.cfg.mode = md.getAttribute('data-mode'); lobby = null; savePrefs(); renderSetup(); return; }
+      if (md && !md.disabled) { P.cfg.mode = md.getAttribute('data-mode'); lobby = null; savePrefs(); renderSetup(); var pb = root.querySelector('#ar-start, #ar-host'); if (pb) { try { pb.focus({ preventScroll: true }); } catch (er) { /* ignore */ } } return; }
       var sb = e.target.closest('.ar-seg button');
       if (sb && !sb.disabled) {
         var key = sb.parentNode.getAttribute('data-key'), v = sb.getAttribute('data-v');
         if (key === 'coach') { if (P.cfg.mode === 'local') P.cfg.localCoach = v; else P.coach = v; }
         else P.cfg[key] = key === 'size' || key === 'level' ? +v : key === 'swap' ? v === 'on' : v;
+        if (key === 'mode') lobby = null;
         savePrefs(); renderSetup();
+        var same = root.querySelector('.ar-seg[data-key="' + key + '"] button[data-v="' + v + '"]'); if (same) { try { same.focus({ preventScroll: true }); } catch (er) { /* ignore */ } }
       }
     });
+  }
+  function enterArg(arg) {
+    if (arg && arg.position) { startFromPosition(arg); return true; }
+    if (arg && arg.config && typeof arg.config === 'object') {
+      var okk = LASTKEYS.concat(['localCoach', 'name']); Object.keys(arg.config).forEach(function (k) { if (okk.indexOf(k) >= 0) P.cfg[k] = arg.config[k]; });
+      if (P.cfg.mode === 'online' && !netOk()) P.cfg.mode = 'coach'; savePrefs();
+    }
+    if (arg && arg.rematch) {
+      if (G && !G.over && view === 'game' && !arg.config) return false;
+      if (G && G.over && !arg.config) { playAgain(); return true; }
+      if (G && !G.over) saveLive();
+      if (P.cfg.mode === 'online') { toSetup(); return true; }
+      startFromSetup(); return true;
+    }
+    if (arg && arg.setup) { if (!G || G.over || view !== 'game' || G.mode === 'coach' || G.mode === 'local') { toSetup(); return true; } }
+    return false;
   }
   window.DojoViews = window.DojoViews || {};
   window.DojoViews.arena = {
     init: function (sec, a, arg) {
       api = a; root = sec; root.classList.add('ar-root'); P = loadPrefs(); bindOnce(); setupClicks();
-      if (arg && arg.position) return startFromPosition(arg);
+      if (enterArg(arg)) return;
       var j = window.HexNet && window.HexNet.parseJoinHash ? window.HexNet.parseJoinHash(location.hash) : null;
       if (j && j.code) { try { history.replaceState(null, '', location.pathname + location.search + '#arena'); } catch (e) { /* file:// */ } }
       if (j && j.code && netOk()) { P.cfg.mode = 'online'; lobby = { code: j.code }; renderSetup(); joinOnline(j.code, j.transport); return; }
@@ -1316,15 +1607,20 @@
     },
     refresh: function (sec, a, arg) {
       api = a; root = sec;
-      if (arg && arg.position) return startFromPosition(arg);
+      if (enterArg(arg)) return;
       if (G && view === 'game') {
+        var wasPaused = G.paused && G.mode === 'coach' && !G.over;
         if (G.paused && G.mode === 'coach') { G.paused = false; G.turnT0 = now(); }
-        renderGame(); renderAll(); if (!G.over && seatOf(toMove()) === 'human' && wantThink() && (!G.think || !G.thinkDone)) startThink();
-        else if (!G.over && seatOf(toMove()) === 'bot' && !G.botThinking) botTurn();
+        if (wasPaused && G.clockOn) G.flash = 'The clock was paused while you were away.';
+        G.amb = null; renderGame(); renderAll();
+        if (G.over) { G.revealed = true; G.cardShown = true; renderOver(); renderMbar(); }
+        else if (seatOf(toMove()) === 'human') { if (wantThink() && (!G.think || !G.thinkDone)) startThink(); ambient(true); }
+        else if (seatOf(toMove()) === 'bot' && !G.botThinking) botTurn();
       } else if (view === 'lobby') renderLobby(); else renderSetup();
     },
     leave: function () {
-      playing(false);
+      playing(false); toggleHelp(false); sheet = null;
+      if (G) { fxCall('cancel'); G.amb = null; }
       // close the room when nothing is in progress (lobby or finished game); a running online game survives a quick tab switch
       if (N && N.room && (!G || G.over || view !== 'game')) { try { N.room.close(); } catch (e) { /* ignore */ } N = null; if (view === 'lobby') view = 'setup'; }
       if (!G || G.over) return;

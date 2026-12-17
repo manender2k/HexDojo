@@ -108,5 +108,17 @@
   }
   /* geometry for overlays drawn in the same viewBox: centre of cell (c, r), hex radius S */
   var geom = { S: S, W: W, x: function (c, r) { return W / 2 + W * (c + r / 2); }, y: function (c, r) { return S + 1.5 * S * r; } };
-  window.HexBoard = { svg: boardSVG, mount: mountBoard, specBoard: specBoard, geom: geom };
+  /* the outer outline of a full cols x rows board as a closed list of [x, y] points (same viewBox as svg()),
+     clockwise from the top-left corner: top edge, right edge, bottom edge, left edge. Used for overlays. */
+  function outline(cols, rows) {
+    rows = rows || cols;
+    var k = function (c, r, q) { var a = (-90 + 60 * q) * Math.PI / 180; return [geom.x(c, r) + S * Math.cos(a), geom.y(c, r) + S * Math.sin(a)]; };
+    var out = [], c, r;
+    for (c = 0; c < cols; c++) { out.push(k(c, 0, 5)); out.push(k(c, 0, 0)); }
+    for (r = 0; r < rows; r++) { out.push(k(cols - 1, r, 1)); out.push(k(cols - 1, r, 2)); }
+    for (c = cols - 1; c >= 0; c--) { out.push(k(c, rows - 1, 3)); out.push(k(c, rows - 1, 4)); }
+    for (r = rows - 1; r >= 0; r--) { out.push(k(0, r, 5)); if (r > 0) out.push(k(0, r - 1, 4)); }
+    return out;
+  }
+  window.HexBoard = { svg: boardSVG, mount: mountBoard, specBoard: specBoard, geom: geom, outline: outline };
 })();

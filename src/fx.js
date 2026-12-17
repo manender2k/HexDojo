@@ -436,10 +436,10 @@
   function polyline(ctx, a, move) { a.forEach(function (q, k) { if (!k && move !== false) ctx.moveTo(q[0], q[1]); else ctx.lineTo(q[0], q[1]); }); }
   function dragonPalette(st, colour, gold) {
     var dark = st.col.dark, win = st.col[colour] || st.col[1];
-    var base = gold ? mix(DGOLD, [255, 236, 170], 0.12) : mix(win, DGOLD, 0.26);
+    var base = gold ? mix(DGOLD, [255, 236, 170], 0.12) : mix(JADE.base, win, 0.16);
     if (dark) base = mix(base, st.col.light, 0.1);
     return { base: base, shade: mix(base, DDARK, gold ? 0.55 : 0.5), belly: mix(DGOLD, [255, 246, 214], gold ? 0.6 : 0.42),
-      spine: gold ? mix(DGOLD, [150, 86, 18], 0.35) : mix(win, DGOLD, 0.55), horn: HORN, aura: gold ? DGOLD : mix(win, DGOLD, 0.55), dark: dark };
+      spine: gold ? mix(DGOLD, [150, 86, 18], 0.35) : mix(JADE.mane, win, 0.1), horn: HORN, aura: gold ? DGOLD : mix([110, 255, 190], win, 0.22), dark: dark };
   }
   // draws a dragon body (+ head) on the canvas. D: { sp, s0, s1, uBase, Ltot, W, amp, pal, back:+1|-1, alpha, cap, head }
   function paintDragon(ctx, D, t) {
@@ -851,7 +851,7 @@
         if (sHead < Lf + 4) {
           var pn = pathAt(sp, Math.max(0, sN)), ph = pathAt(sp, sHead), ha = Math.atan2(ph.y - pn.y, ph.x - pn.x), hb = pn.bb;
           if (sN < 0) ha = Math.atan2(ph.ty, ph.tx);
-          head = { x: sN < 0 ? hc[0] : pn.x, y: sN < 0 ? hc[1] : pn.y, a: ha, sc: hsc * (sN < 0 ? 0.55 + 0.45 * clamp(sHead / HL, 0, 1) : 1), B: (hb >= 0 ? 1 : -1) * Math.max(0.5, Math.abs(hb)), jaw: 0.12 + 0.06 * Math.sin(e * 0.02) };
+          head = { x: sN < 0 ? hc[0] : pn.x, y: sN < 0 ? hc[1] : pn.y, a: ha, sc: hsc * (sN < 0 ? 0.55 + 0.45 * clamp(sHead / HL, 0, 1) : 1), B: (st.hB = hb > 0.15 ? 1 : hb < -0.15 ? -1 : (st.hB || 1)), jaw: 0.12 + 0.06 * Math.sin(e * 0.02) };
           if (e < 1000) head.jaw = 0.35 * (1 - clamp((e - 600) / 400, 0, 1)) + 0.12;
           if (e > 2000 && e < 2700) {   // roar: rear back, lunge, breathe
             var rear = ease.inOut((e - 2000) / 180), lunge = ease.out((e - 2180) / 110), close = ease.inOut((e - 2560) / 110);

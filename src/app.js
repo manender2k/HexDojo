@@ -224,7 +224,7 @@
     var host = $('#tab-replay');
     if (!D.games.length) {
       stopAuto();
-      host.innerHTML = '<div class="card"><h2>Expert games</h2><p>The expert games are not loaded yet. Once finished game files exist in the <code>games</code> folder, run <code>node build_dojo.js</code> in the <code>tools</code> folder again and reopen this page.</p></div>';
+      host.innerHTML = '<div class="card"><h2>Expert games</h2><p>No expert games are bundled yet. Your own finished games live in the <b>Review</b> tab, where you can step through them with full analysis.</p><p><button class="btn primary" onclick="HexDojo.show(\'review\')">Open Review</button></p></div>';
       return;
     }
     var G = D.games[rp.g], g = G.game, n = g.size, total = g.moves.length;
@@ -443,6 +443,11 @@
     $('#fab').onclick = openCoach;
     $('#coachclose').onclick = function () { $('#coachdlg').close(); };
     $('#coachdlg').addEventListener('click', function (e) { if (e.target === this) this.close(); });
+    window.addEventListener('hashchange', function () {
+      var h = (location.hash || '').slice(1);
+      if (h.indexOf('join=') === 0) { location.reload(); return; }   /* the Arena reads #join= on load */
+      if (tabs.indexOf(h) >= 0 && h !== current) show(h);
+    });
     var start = (location.hash || '').slice(1);
     show(tabs.indexOf(start) >= 0 ? start : (tabs.indexOf('arena') >= 0 ? 'arena' : 'learn'));
   });

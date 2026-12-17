@@ -9,7 +9,7 @@
   /* o: {cols, rows, board, edges:{top,bottom,left,right}, numbers:{idx:n}, marks:{cell:text}, shade:{cell:colour},
         ghost:[{cell,colour}], links:[[a,b,colour]], last:idx, path:[idx], hint:idx, clickable:bool, coords:bool,
         optional (Arena additions): cls:"extra svg classes", heat:{idx:0..1}, heatColour:"red"|"blue"|"accent",
-        badges:[{cell, text, colour:1|2|"gold", cls}], fresh:idx (stone gets class "fresh" for a drop animation)} */
+        badges:[{cell, text, colour:1|2|"gold", cls}] or {idx: {text, cls, colour}}, arrows:[[fromCell, toCell, "red"|"blue"|"gold"|...]], fresh:idx (stone gets class "fresh" for a drop animation)} */
   function boardSVG(o) {
     var cols = o.cols, rows = o.rows, b = o.board, edges = o.edges || {};
     var cx = function (c, r) { return W / 2 + W * (c + r / 2); }, cy = function (c, r) { return S + 1.5 * S * r; };
@@ -67,7 +67,14 @@
     (o.path || []).forEach(function (i) { var x = i % cols, y = (i - x) / cols; out += '<circle class="win" cx="' + f(cx(x, y)) + '" cy="' + f(cy(x, y)) + '" r="' + f(S * 0.8) + '"/>'; });
     if (o.last !== undefined && o.last !== null && o.last >= 0) { var lx = o.last % cols, ly = (o.last - lx) / cols; out += '<circle class="last" cx="' + f(cx(lx, ly)) + '" cy="' + f(cy(lx, ly)) + '" r="' + f(S * 0.8) + '"/>'; }
     if (o.hint !== undefined && o.hint !== null && o.hint >= 0) { var hx = o.hint % cols, hy = (o.hint - hx) / cols; out += '<circle class="hint" cx="' + f(cx(hx, hy)) + '" cy="' + f(cy(hx, hy)) + '" r="' + f(S * 0.72) + '"/>'; }
-    (o.badges || []).forEach(function (bd) {
+    (o.arrows || []).forEach(function (ar, k) {
+      var a = at(ar[0]), z = at(ar[1]), dx = z[0] - a[0], dy = z[1] - a[1], L = Math.sqrt(dx * dx + dy * dy) || 1, ux = dx / L, uy = dy / L, col = esc(ar[2] || "gold");
+      var x1 = a[0] + ux * S * 0.35, y1 = a[1] + uy * S * 0.35, x2 = z[0] - ux * S * 0.55, y2 = z[1] - uy * S * 0.55, hw = S * 0.28;
+      out += '<g class="arrow ' + col + '"><line x1="' + f(x1) + '" y1="' + f(y1) + '" x2="' + f(x2) + '" y2="' + f(y2) + '"/><polygon points="' + f(x2 + ux * hw * 1.6) + "," + f(y2 + uy * hw * 1.6) + " " + f(x2 - uy * hw) + "," + f(y2 + ux * hw) + " " + f(x2 + uy * hw) + "," + f(y2 - ux * hw) + '"/></g>';
+    });
+    var badgeList = o.badges || [];
+    if (!Array.isArray(badgeList)) badgeList = Object.keys(badgeList).map(function (i) { var v = o.badges[i] || {}; return { cell: C.cellName(i % cols, (i - i % cols) / cols), text: v.text, cls: v.cls, colour: v.colour }; });
+    badgeList.forEach(function (bd) {
       var p = C.parseCell(bd.cell); if (!p || !vis(p.c, p.r)) return;
       var bx = cx(p.c, p.r) + S * 0.52, by = cy(p.c, p.r) - S * 0.5, bc = bd.colour === 1 || bd.colour === 2 ? NAME[bd.colour] : (bd.colour || "gold");
       out += '<g class="badge ' + esc(bc) + (bd.cls ? " " + esc(bd.cls) : "") + '"><circle cx="' + f(bx) + '" cy="' + f(by) + '" r="' + f(S * 0.38) + '"/><text x="' + f(bx) + '" y="' + f(by + 4.5) + '">' + esc(bd.text) + '</text></g>';

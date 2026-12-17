@@ -57,7 +57,7 @@
   var PING_MS = 5000, DEAD_MS = 15000, GRACE_MS = 60000, RETRY_MS = 3000, CONNECT_TIMEOUT_MS = 15000;
   var MAX_RAW = 256 * 1024;
 
-  var config = { peerOptions: {}, debug: false };
+  var config = { peerOptions: {}, debug: false, peerjsUrls: PEERJS_URLS }; // peerjsUrls: override to self-host the library
 
   function log() { if (config.debug && window.console) console.log.apply(console, ["[HexNet]"].concat([].slice.call(arguments))); }
   function err(code, message) { var e = new Error(message); e.code = code; return e; }
@@ -185,6 +185,10 @@
     var msg = env.msg;
     if (pipe !== this.pipe) {
       // only a hello may arrive on a not-yet-adopted pipe
+      if (msg.t === "bye" && pipe === this.pending && this.status === "waiting") {
+        if (this.rejectOpen) this.rejectOpen(err("full", "This room already has two players."));
+        this.end("full", false); return;
+      }
       if (msg.t !== "hello") return;
       return this.adopt(pipe, env);
     }
@@ -275,7 +279,8 @@
       code: code, link: makeLink(code, session.transport), role: session.role, transport: session.transport,
       send: function (msg) { return session.send(msg); },
       close: function () { session.end("closed", false); },
-      get peer() { return session.peerInfo; }
+      get peer() { return session.peerInfo; },
+      _drop: function () { var p = session.pipe; if (p) { try { p.close(); } catch (e) {} session.pipeDown(p); } } // testing: simulate a dropped connection
     };
     Object.defineProperty(room, "status", { get: function () { return session.status; }, set: function () {}, enumerable: true });
     return room;
@@ -347,6 +352,7 @@
     return new Promise(function (resolve, reject) {
       var t = setTimeout(function () { if (s.status === "waiting") { s.end("closed", false); reject(err("not-found", "No room " + code + " in this browser (local rooms only work between tabs of the same browser).")); } }, 2500);
       s.resolveOpen = function () { clearTimeout(t); resolve(makeRoom(s, code)); };
+      s.rejectOpen = function (e) { clearTimeout(t); reject(e); };
       connect();
     });
   }
@@ -359,9 +365,9 @@
     peerLoad = new Promise(function (resolve, reject) {
       var i = 0;
       (function next() {
-        if (i >= PEERJS_URLS.length) { peerLoad = null; reject(err("cdn", "Could not load the PeerJS library from the CDN (offline or blocked). Online play needs internet; try the 'local' mode for same-browser play.")); return; }
+        if (i >= config.peerjsUrls.length) { peerLoad = null; reject(err("cdn", "Could not load the PeerJS library from the CDN (offline or blocked). Online play needs internet; try the 'local' mode for same-browser play.")); return; }
         var sc = document.createElement("script");
-        sc.src = PEERJS_URLS[i++]; sc.async = true; sc.crossOrigin = "anonymous";
+        sc.src = config.peerjsUrls[i++]; sc.async = true; sc.crossOrigin = "anonymous";
         sc.onload = function () { if (window.Peer) resolve(window.Peer); else next(); };
         sc.onerror = function () { sc.remove(); next(); };
         document.head.appendChild(sc);
@@ -441,6 +447,7 @@
         var fail = function (e) { if (settled) return; settled = true; clearTimeout(t); s.end("closed", false); reject(e); };
         var t = setTimeout(function () { fail(err("timeout", "Could not connect to room " + code + " in time.")); }, CONNECT_TIMEOUT_MS + 5000);
         s.resolveOpen = function () { if (settled) return; settled = true; clearTimeout(t); resolve(makeRoom(s, code)); };
+        s.rejectOpen = function (e) { if (settled) return; settled = true; clearTimeout(t); reject(e); };
         function dial() {
           if (s.status === "closed") return;
           if (!peer || peer.destroyed) return startPeer();

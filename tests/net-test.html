@@ -19,7 +19,7 @@
   Name <input id="name" value="Player" size="10">
   <button id="host">Host</button>
   Code <input id="code" size="8"> <button id="join">Join</button>
-  <button id="close">Close</button>
+  <button id="close">Close</button> <button id="drop">Simulate drop</button>
   <label><input type="checkbox" id="dbg"> debug</label>
 </fieldset>
 <fieldset>
@@ -65,6 +65,7 @@
       .then(function (r) { room = r; log("ev", "joined " + r.code + " via " + r.transport); })
       .catch(function () { status("error"); });
   };
+  $("drop").onclick = function () { if (room) { room._drop(); log("ev", "simulated drop"); } };
   $("close").onclick = function () { if (room) { room.close(); log("ev", "closed by me"); status("closed"); room = null; } };
   $("ping").onclick = function () { ply++; var m = "abcdefghi"[ply % 9] + (1 + ply % 9); game.moves.push({ m: m }); send({ t: "move", m: m, ply: ply, clock: 170000 }); };
   $("sendchat").onclick = function () { send({ t: "chat", text: $("chat").value || "hello" }); };

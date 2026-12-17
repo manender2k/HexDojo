@@ -81,3 +81,25 @@ Online play is the ONLY network use: PeerJS (public broker) loaded lazily from a
 - `arena.js` owns tab `arena` (+ `arena.css`).
 - `review.js` owns tab `review` (+ `review.css`).
 CSS: use the existing variables in style.css (`--bg --panel --ink --muted --line --cell --red --blue --red-soft --blue-soft --accent --good --good-bg --bad --bad-bg --hi --shadow`; dark theme via prefers-color-scheme already handled); prefix your classes (`ar-`, `rv-`) so files never clash.
+
+## sfx.js -> `window.HexSfx` (sound and haptics)
+All sound is synthesised with WebAudio (no audio files). Nothing plays before the first user gesture.
+```js
+HexSfx.enabled() -> bool          // persisted in localStorage "hexdojo.sfx.v1"; default ON at low volume
+HexSfx.setEnabled(bool); HexSfx.volume(0..1)
+HexSfx.play(name, opts)           // unknown names are ignored; safe to call any time
+//   names: 'start' 'place' 'placeOpp' 'swap' 'bridge' 'threat' 'good' 'brilliant' 'mistake' 'blunder'
+//          'tick' 'lowtime' 'flag' 'win' 'lose' 'draw-near' (tension when the game is close to decided) 'click'
+//   opts: { pitch: 0..1 (e.g. by board position), intensity: 0..1 }
+HexSfx.vibrate(name)              // short haptic for 'place' 'win' 'lose' 'mistake' where navigator.vibrate exists
+```
+
+## persona.js -> `window.HexPersona` (bot characters)
+```js
+HexPersona.get(level 1..5) -> { level, name, title, blurb, colour, avatar(sizePx) -> SVG string, style }
+HexPersona.say(level, event, ctx) -> string | null   // short line or null (rate-limited so the bot is not chatty)
+//   events: 'greet' 'swapOffer' 'swapped' 'playerBest' 'playerMistake' 'playerBlunder' 'botStrong'
+//           'botAhead' 'botBehind' 'comeback' 'lowtime' 'win' 'lose' 'timeout' 'resign' 'rematch'
+//   ctx: { move, better, evalBot (0..1), ply, size, playerName }
+```
+Arena calls both only if present (`window.HexSfx && ...`), so either module can be missing.

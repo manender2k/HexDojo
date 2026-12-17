@@ -10,7 +10,9 @@
         ghost:[{cell,colour}], links:[[a,b,colour]], last:idx, path:[idx], hint:idx, clickable:bool, coords:bool,
         optional (Arena additions): cls:"extra svg classes", heat:{idx:0..1}, heatColour:"red"|"blue"|"accent",
         badges:[{cell, text, colour:1|2|"gold", cls}] or {idx: {text, cls, colour}}, arrows:[[fromCell, toCell, "red"|"blue"|"gold"|...]], fresh:idx (stone gets class "fresh" for a drop animation),
-        dots:[{cell, colour:1|2|"accent", kind:"dot"|"ring", cls}] (quiet suggestion markers on empty cells)} */
+        dots:[{cell, colour:1|2|"accent", kind:"dot"|"ring", cls}] (quiet suggestion markers on empty cells)}
+     Every stone carries data-i="idx"; stones on o.path also get class "inpath" and style --k (order along the chain, 0 = first edge);
+     edge lines carry a side class e-top|e-bottom|e-left|e-right; win rings carry --k too. HexBoard.geom gives cell centres for overlays. */
   function boardSVG(o) {
     var cols = o.cols, rows = o.rows, b = o.board, edges = o.edges || {};
     var cx = function (c, r) { return W / 2 + W * (c + r / 2); }, cy = function (c, r) { return S + 1.5 * S * r; };
@@ -38,22 +40,24 @@
       if (!vis(hc, hr) || hv <= 0) continue;
       out += '<polygon class="heat heat-' + (o.heatColour || "accent") + '" style="opacity:' + (0.12 + 0.6 * hv).toFixed(2) + '" points="' + [0, 1, 2, 3, 4, 5].map(function (q) { return pt(corner(hc, hr, q)); }).join(" ") + '"/>';
     }
-    var seg = function (c, r, k1, k2, col) { var a = corner(c, r, k1), z = corner(c, r, k2); return '<line class="edge ' + col + '" x1="' + f(a[0]) + '" y1="' + f(a[1]) + '" x2="' + f(z[0]) + '" y2="' + f(z[1]) + '"/>'; };
+    var seg = function (c, r, k1, k2, col, side) { var a = corner(c, r, k1), z = corner(c, r, k2); return '<line class="edge ' + col + ' e-' + side + '" x1="' + f(a[0]) + '" y1="' + f(a[1]) + '" x2="' + f(z[0]) + '" y2="' + f(z[1]) + '"/>'; };
     for (c = 0; c < cols; c++) {
-      if (edges.top && vis(c, 0)) out += seg(c, 0, 5, 0, edges.top) + seg(c, 0, 0, 1, edges.top);
-      if (edges.bottom && vis(c, rows - 1)) out += seg(c, rows - 1, 2, 3, edges.bottom) + seg(c, rows - 1, 3, 4, edges.bottom);
+      if (edges.top && vis(c, 0)) out += seg(c, 0, 5, 0, edges.top, 'top') + seg(c, 0, 0, 1, edges.top, 'top');
+      if (edges.bottom && vis(c, rows - 1)) out += seg(c, rows - 1, 2, 3, edges.bottom, 'bottom') + seg(c, rows - 1, 3, 4, edges.bottom, 'bottom');
     }
     for (r = 0; r < rows; r++) {
-      if (edges.left && vis(0, r)) out += seg(0, r, 4, 5, edges.left) + seg(0, r, 3, 4, edges.left);
-      if (edges.right && vis(cols - 1, r)) out += seg(cols - 1, r, 1, 2, edges.right) + seg(cols - 1, r, 0, 1, edges.right);
+      if (edges.left && vis(0, r)) out += seg(0, r, 4, 5, edges.left, 'left') + seg(0, r, 3, 4, edges.left, 'left');
+      if (edges.right && vis(cols - 1, r)) out += seg(cols - 1, r, 1, 2, edges.right, 'right') + seg(cols - 1, r, 0, 1, edges.right, 'right');
     }
     if (coords) {
       for (c = 0; c < cols; c++) { for (r = 0; r < rows; r++) if (vis(c, r)) break; if (r < rows) out += '<text class="coord" x="' + f(cx(c, r) - (r ? W / 4 : 0)) + '" y="' + f(cy(c, r) - S - 8) + '">' + C.L[c] + '</text>'; }
       for (r = 0; r < rows; r++) { for (c = 0; c < cols; c++) if (vis(c, r)) break; if (c < cols) out += '<text class="coord" x="' + f(cx(c, r) - W / 2 - 13) + '" y="' + f(cy(c, r) + 5) + '">' + (r + 1) + '</text>'; }
     }
     (o.links || []).forEach(function (lk) { var a = at(lk[0]), z = at(lk[1]); out += '<line class="link ' + (lk[2] || 'red') + '" x1="' + f(a[0]) + '" y1="' + f(a[1]) + '" x2="' + f(z[0]) + '" y2="' + f(z[1]) + '"/>'; });
-    var stone = function (x, y, col, label, ghost, fresh) {
-      var sv = '<circle class="stone ' + NAME[col] + (ghost ? ' ghost' : '') + (fresh ? ' fresh' : '') + '" cx="' + f(x) + '" cy="' + f(y) + '" r="' + f(S * 0.68) + '"/>';
+    var pathK = {}; (o.path || []).forEach(function (i, k) { pathK[i] = k; });
+    var stone = function (x, y, col, label, ghost, fresh, i) {
+      var pk = i !== undefined ? pathK[i] : undefined;
+      var sv = '<circle class="stone ' + NAME[col] + (ghost ? ' ghost' : '') + (fresh ? ' fresh' : '') + (pk !== undefined ? ' inpath' : '') + '"' + (i !== undefined ? ' data-i="' + i + '"' : '') + (pk !== undefined ? ' style="--k:' + pk + '"' : '') + ' cx="' + f(x) + '" cy="' + f(y) + '" r="' + f(S * 0.68) + '"/>';
       if (label !== undefined && label !== null) sv += '<text class="num" x="' + f(x) + '" y="' + f(y + 6) + '" font-size="' + (String(label).length > 2 ? 13 : 17) + '">' + esc(label) + '</text>';
       else if (col === 2) sv += '<circle class="ring" cx="' + f(x) + '" cy="' + f(y) + '" r="' + f(S * 0.42) + '"/>';
       return sv;
@@ -61,7 +65,7 @@
     for (r = 0; r < rows; r++) for (c = 0; c < cols; c++) {
       var v = b[r * cols + c]; if (v !== 1 && v !== 2) continue;
       var nm = C.cellName(c, r), lab = numbers[r * cols + c] !== undefined ? numbers[r * cols + c] : marks[nm];
-      out += stone(cx(c, r), cy(c, r), v, lab, false, o.fresh === r * cols + c);
+      out += stone(cx(c, r), cy(c, r), v, lab, false, o.fresh === r * cols + c, r * cols + c);
     }
     (o.ghost || []).forEach(function (g) { var p = at(g.cell); out += stone(p[0], p[1], g.colour, g.label, true); });
     (o.dots || []).forEach(function (d) {
@@ -70,7 +74,7 @@
       out += '<circle class="bdot ' + (ring ? 'bring ' : '') + esc(dc) + (d.cls ? ' ' + esc(d.cls) : '') + '" cx="' + f(cx(p.c, p.r)) + '" cy="' + f(cy(p.c, p.r)) + '" r="' + f(S * (ring ? 0.5 : 0.2)) + '"/>';
     });
     for (k in marks) { var pc = C.parseCell(k); if (!pc || !vis(pc.c, pc.r) || b[pc.r * cols + pc.c] !== 0) continue; var m = at(k); out += '<text class="mark" x="' + f(m[0]) + '" y="' + f(m[1] + 7) + '" font-size="' + (String(marks[k]).length > 2 ? 14 : 20) + '">' + esc(marks[k]) + '</text>'; }
-    (o.path || []).forEach(function (i) { var x = i % cols, y = (i - x) / cols; out += '<circle class="win" cx="' + f(cx(x, y)) + '" cy="' + f(cy(x, y)) + '" r="' + f(S * 0.8) + '"/>'; });
+    (o.path || []).forEach(function (i, k) { var x = i % cols, y = (i - x) / cols; out += '<circle class="win" style="--k:' + k + '" cx="' + f(cx(x, y)) + '" cy="' + f(cy(x, y)) + '" r="' + f(S * 0.8) + '"/>'; });
     if (o.last !== undefined && o.last !== null && o.last >= 0) { var lx = o.last % cols, ly = (o.last - lx) / cols; out += '<circle class="last" cx="' + f(cx(lx, ly)) + '" cy="' + f(cy(lx, ly)) + '" r="' + f(S * 0.8) + '"/>'; }
     if (o.hint !== undefined && o.hint !== null && o.hint >= 0) { var hx = o.hint % cols, hy = (o.hint - hx) / cols; out += '<circle class="hint" cx="' + f(cx(hx, hy)) + '" cy="' + f(cy(hx, hy)) + '" r="' + f(S * 0.72) + '"/>'; }
     (o.arrows || []).forEach(function (ar, k) {
@@ -102,5 +106,7 @@
     var full = !sp.cols && !sp.rows && !(sp.wall && sp.wall.length);
     return { cols: cols, rows: rows, board: b, ix: ix, edges: sp.edges || (full ? { top: 'red', bottom: 'red', left: 'blue', right: 'blue' } : {}) };
   }
-  window.HexBoard = { svg: boardSVG, mount: mountBoard, specBoard: specBoard };
+  /* geometry for overlays drawn in the same viewBox: centre of cell (c, r), hex radius S */
+  var geom = { S: S, W: W, x: function (c, r) { return W / 2 + W * (c + r / 2); }, y: function (c, r) { return S + 1.5 * S * r; } };
+  window.HexBoard = { svg: boardSVG, mount: mountBoard, specBoard: specBoard, geom: geom };
 })();

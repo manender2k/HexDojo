@@ -33,6 +33,28 @@
   function idxOf(cell, n) { var p = C.parseCell(cell); return p ? p.r * n + p.c : -1; }
   function cname(i, n) { return C.cellName(i % n, (i - i % n) / n); }
 
+  /* ---------- personality, sound, motion (HexPersona / HexSfx are optional) ---------- */
+  var SVGNS = 'http://www.w3.org/2000/svg', CH = 75; // ms per stone when the winning chain lights up
+  function reduced() { try { return window.matchMedia('(prefers-reduced-motion: reduce)').matches; } catch (e) { return false; } }
+  function persona(l) { try { return window.HexPersona && window.HexPersona.get ? window.HexPersona.get(l) : null; } catch (e) { return null; } }
+  function botName(l) { var p = persona(l); return (p && p.name) || (LEVELS[l] || LEVELS[2]).name; }
+  function avatar(l, px) { var p = persona(l); try { return p && p.avatar ? p.avatar(px) : ''; } catch (e) { return ''; } }
+  function sfx(name, opts) {
+    if (window.HexSfx && window.HexSfx.play) { try { window.HexSfx.play(name, opts); } catch (e) { /* ignore */ } return; }
+    var old = { place: 'place', placeOpp: 'opp', swap: 'opp', win: 'end', lose: 'end', mistake: 'bad', blunder: 'bad', lowtime: 'low', flag: 'low' }[name];
+    if (old) snd(old);
+  }
+  function buzz(name) { try { var ua = navigator.userActivation; if ((ua && !ua.hasBeenActive) || !window.matchMedia('(pointer: coarse)').matches) return; if (window.HexSfx && window.HexSfx.vibrate) window.HexSfx.vibrate(name); } catch (e) { /* ignore */ } }
+  function soundOn() { try { if (window.HexSfx && window.HexSfx.enabled) return !!window.HexSfx.enabled(); } catch (e) { /* ignore */ } return !!(P && P.sound); }
+  function setSound(on) {
+    if (window.HexSfx && window.HexSfx.setEnabled) { try { window.HexSfx.setEnabled(!!on); } catch (e) { /* ignore */ } }
+    else { P.sound = !!on; savePrefs(); }
+    if (on) sfx('click');
+  }
+  var SPEAKER = function (on) { return '<svg viewBox="0 0 20 20" width="16" height="16" aria-hidden="true"><path d="M3.5 8v4h3l4 3.2V4.8L6.5 8z" fill="none" stroke="currentColor" stroke-width="1.4" stroke-linejoin="round"/>' + (on ? '<path d="M13.2 7.4a3.6 3.6 0 0 1 0 5.2M15.3 5.4a6.4 6.4 0 0 1 0 9.2" fill="none" stroke="currentColor" stroke-width="1.4" stroke-linecap="round"/>' : '<path d="M13.5 8l4 4M17.5 8l-4 4" stroke="currentColor" stroke-width="1.4" stroke-linecap="round"/>') + '</svg>'; };
+  function hexPts(x, y, r) { var p = []; for (var k = 0; k < 6; k++) { var a = (-90 + 60 * k) * Math.PI / 180; p.push((x + r * Math.cos(a)).toFixed(1) + ',' + (y + r * Math.sin(a)).toFixed(1)); } return p.join(' '); }
+  var HEXTICK = '<svg class="ar-hextick" viewBox="0 0 16 16" width="14" height="14" aria-hidden="true"><polygon points="' + hexPts(8, 8, 7.2) + '"/><path d="M5 8.3l2 2 4-4.3" fill="none" stroke="#fff" stroke-width="1.6" stroke-linecap="round" stroke-linejoin="round"/></svg>';
+
   /* ---------- prefs ---------- */
   var P = null;
   function loadPrefs() {
@@ -43,7 +65,8 @@
     if (!p.coach) p.coach = p.real ? 'off' : 'full';
     p.show = Object.assign({ adv: !(p.ins && p.ins.adv === false), heat: !!(p.ins && p.ins.heat) }, p.show || {});
     delete p.ins; delete p.real; delete p.cfg.coachBoth;
-    p.sound = !!p.sound; p.collapsed = !!p.collapsed;
+    p.sound = !!p.sound; p.collapsed = !!p.collapsed; p.chat = p.chat !== false;
+    p.streak = p.streak || 0; p.bestStreak = p.bestStreak || 0; p.beaten = p.beaten && typeof p.beaten === 'object' ? p.beaten : {};
     p.rating = typeof p.rating === 'number' ? p.rating : 1200; p.rated = p.rated || 0; p.wins = p.wins || 0; p.losses = p.losses || 0;
     return p;
   }
@@ -203,10 +226,10 @@
     var seats = [null, 'human', 'human'];
     if (mode === 'coach' || mode === 'match') seats[3 - human] = 'bot';
     if (mode === 'online') seats[3 - human] = 'remote';
-    var lv = LEVELS[cfg.level] || LEVELS[2], players = {};
+    var players = {};
     [1, 2].forEach(function (c) {
       var p = { name: 'Player', kind: seats[c] };
-      if (seats[c] === 'bot') { p.name = lv.name + ' (bot L' + cfg.level + ')'; p.level = cfg.level; }
+      if (seats[c] === 'bot') { p.name = botName(cfg.level) + ' (bot L' + cfg.level + ')'; p.level = cfg.level; }
       else if (seats[c] === 'remote') p.name = (N && N.peerName) || 'Opponent';
       else p.name = mode === 'local' ? CAP[c] + ' player' : (mode === 'online' ? cfg.name || 'You' : 'You');
       players[NAME[c]] = p;
@@ -220,6 +243,8 @@
     G.snaps[rec.moves.length] = [0, G.ms[1], G.ms[2]];
     view = 'game';
     renderGame();
+    sfx('start');
+    if (hasBot() && !opts.moves) { var gg = G; setTimeout(function () { if (G === gg && !G.over) say('greet'); }, 650); }
     nextTurn();
   }
 
@@ -249,10 +274,14 @@
     G.thinkTok++; try { engCoach.cancel(); } catch (e) { /* ignore */ }
     G.think = null; G.thinkPly = -1;
     if (src === 'human' && G.mode === 'online' && N && N.room) { try { N.room.send({ t: 'move', m: mv, ply: ply, clock: entry.clock, ms: entry.ms }); } catch (e) { G.flash = 'Could not send the move.'; } }
-    snd(src === 'human' ? 'place' : 'opp');
+    var pi = mv === 'swap' ? -1 : idxOf(mv, n), pc = pi >= 0 ? pi % n : 0;
+    if (mv === 'swap') { sfx('swap'); if (src === 'human' && hasBot()) say('swapped', { by: 'player' }); }
+    else sfx(src === 'human' || G.mode === 'local' ? 'place' : 'placeOpp', { pitch: pc / Math.max(1, n - 1) });
+    if (src === 'human') buzz('place');
     var w = C.winner(p.board, n);
     if (w) { end(w, 'connection'); return true; }
     nextTurn();
+    if (pi >= 0) moveFx(p.board, n, pi, mover, src);
     return true;
   }
   function grade(mv, mover) {
@@ -261,7 +290,7 @@
     if (!T || !T.best || !T.best.length) { G.fb = { ply: ply + 1, cls: null, text: 'Played before the coach had a look, so no grade this time.' }; return; }
     var best = T.best[0], hit = null;
     T.best.forEach(function (b) { if (b.cell === mv && !hit) hit = b; });
-    var info = { ply: ply + 1, mover: mover, bestWr: best.winrate, best: best, forced: T.best.length > 1 && best.winrate > 0.35 && T.best[1].winrate < best.winrate - 0.4 };
+    var info = { ply: ply + 1, mover: mover, bestWr: best.winrate, best: best, second: T.best[1] ? T.best[1].winrate : null, forced: T.best.length > 1 && best.winrate > 0.35 && T.best[1].winrate < best.winrate - 0.4 };
     if (best.cell === mv) return finishGrade(info, best.winrate, hit);
     if (hit && hit.visits > 30) return finishGrade(info, hit.winrate, hit);
     G.pend = info; G.fb = { ply: ply + 1, cls: 'pending', text: 'Checking ' + mv + '…' };
@@ -281,8 +310,15 @@
     else if (cls === 'inaccuracy') text = 'Better was ' + info.best.cell + bw + '.';
     else text = mv + ' costs about ' + pct(loss) + '. Better was ' + info.best.cell + bw + '.';
     G.grades[info.ply] = cls;
-    G.fb = { ply: info.ply, cls: cls, text: text, better: isBest ? null : info.best.cell, loss: loss };
-    if (cls === 'blunder' || cls === 'mistake') snd('bad');
+    var brilliant = cls === 'best' && info.second !== null && info.bestWr - info.second > 0.12 && info.ply > 2;
+    G.fb = { ply: info.ply, cls: cls, text: text, better: isBest ? null : info.best.cell, loss: loss, brilliant: brilliant,
+      anim: brilliant || cls === 'best' ? 'ar-fl' : cls === 'mistake' || cls === 'blunder' ? 'ar-shake' : '' };
+    var gs = brilliant ? 'brilliant' : cls === 'best' || cls === 'excellent' ? 'good' : cls === 'mistake' || cls === 'blunder' ? cls : '';
+    if (gs) setTimeout(function () { sfx(gs); if (gs === 'mistake' || gs === 'blunder') buzz('mistake'); }, 260);
+    if (hasBot() && info.mover === G.human) {
+      if (cls === 'best' && !info.forced) say('playerBest', { move: mv });
+      else if (cls === 'mistake' || cls === 'blunder') say(cls === 'mistake' ? 'playerMistake' : 'playerBlunder', { move: mv, better: info.best.cell });
+    }
     G.pend = null;
   }
   function setEval(ply, evalRed) {
@@ -341,12 +377,195 @@
         if (r && typeof r.evalRed === 'number') setEval(ply, r.evalRed);
         G.botNote = botExplain(mv, r, p);
         play(mv, 'bot');
+        if (G && !G.over) botReact(mv, r, col, ply);
       }, Math.max(0, delay - (now() - t0)));
     }).catch(function (e) {
       if (!G || tok !== G.botTok || G.over || (e && e.cancelled)) return;
       G.botThinking = false; G.botNote = 'The bot had a hiccup and played a quick move.'; play(fallbackMove(), 'bot');
     });
   }
+  /* the bot's mood, from its own evaluation after each of its moves; HexPersona decides whether to speak */
+  function botReact(mv, r, col, ply) {
+    var ev = r && typeof r.evalRed === 'number' ? (col === 1 ? r.evalRed : 1 - r.evalRed) : null, prev = G.lastBotEval;
+    if (ev !== null) G.lastBotEval = ev;
+    var ctx = { move: mv, evalBot: ev };
+    if (mv === 'swap') return say('swapped', { by: 'bot', evalBot: ev });
+    if (ply === 0 && G.rec.swap) return say('swapOffer', ctx);
+    if (ev === null) return;
+    if (typeof prev === 'number') {
+      if (!insightsOn() && ev - prev > 0.25) return say('playerBlunder', ctx);
+      if (!insightsOn() && ev - prev > 0.12) return say('playerMistake', ctx);
+      if (prev > 0.7 && ev < 0.4) { G.comebackSaid = true; return say('comeback', ctx); }
+      if (prev < 0.6 && ev >= 0.7) return say('botStrong', ctx);
+    }
+    if (ev > 0.85 && !G.saidAhead) { G.saidAhead = true; return say('botAhead', ctx); }
+    if (ev < 0.2 && !G.saidBehind) { G.saidBehind = true; return say('botBehind', ctx); }
+  }
+  /* speech bubble beside the bot's bar: one at a time, ~4 s, muted by the "Opponent chat" setting */
+  function say(ev, ctx) {
+    if (!G || !hasBot() || !P.chat || !window.HexPersona || !window.HexPersona.say) return;
+    var line; try { line = window.HexPersona.say(G.level, ev, Object.assign({ ply: G.rec.moves.length, size: G.rec.size, playerName: P.cfg.name, name: P.cfg.name }, ctx || {})); } catch (e) { line = null; }
+    if (!line) return;
+    G.bubble = { text: String(line), until: Date.now() + 4200 }; renderBubble();
+  }
+  function renderBubble() {
+    var el = root && root.querySelector('#ar-bubble'); if (!el || !G) return;
+    var b = G.bubble, on = !!(b && Date.now() < b.until && !G.over);
+    if (!on) { if (el.classList.contains('on')) el.classList.remove('on'); return; }
+    if (el.__t !== b.text) { el.__t = b.text; el.textContent = b.text; el.classList.remove('on'); void el.offsetWidth; }
+    el.classList.add('on');
+  }
+
+  /* ---------- board effects: an overlay SVG in the board's own coordinates, so re-renders never cut an effect short ---------- */
+  function syncFx() {
+    var fx = root && root.querySelector('#ar-fx'), sv = root && root.querySelector('#ar-board svg.board'); if (!fx || !sv) return;
+    var box = fx.parentNode.getBoundingClientRect(), r = sv.getBoundingClientRect();
+    if (fx.getAttribute('viewBox') !== sv.getAttribute('viewBox')) fx.setAttribute('viewBox', sv.getAttribute('viewBox'));
+    fx.style.left = (r.left - box.left) + 'px'; fx.style.top = (r.top - box.top) + 'px'; fx.style.width = r.width + 'px'; fx.style.height = r.height + 'px';
+  }
+  function fxAdd(tag, attrs, cls, ms) {
+    var fx = root && root.querySelector('#ar-fx'); if (!fx) return null;
+    var e = document.createElementNS(SVGNS, tag); for (var k in attrs) e.setAttribute(k, attrs[k]);
+    e.setAttribute('class', cls); fx.appendChild(e);
+    if (ms) setTimeout(function () { if (e.parentNode) e.parentNode.removeChild(e); }, ms);
+    return e;
+  }
+  function cxy(i) { var n = G.rec.size, c = i % n, r = (i - c) / n, g = window.HexBoard.geom; return g ? [g.x(c, r), g.y(c, r)] : [0, 0]; }
+  function bridgesAt(board, n, i, col) {
+    var c = i % n, r = (i - c) / n, out = [];
+    C.bridgeLinks(c, r, n, n).forEach(function (l) {
+      var t = l.to[1] * n + l.to[0];
+      if (board[t] === col && !board[l.via[0][1] * n + l.via[0][0]] && !board[l.via[1][1] * n + l.via[1][0]]) out.push(t);
+    });
+    return out;
+  }
+  function winCells(board, n, col) {
+    var out = [], b = Int8Array.from(board);
+    for (var i = 0; i < n * n && out.length < 3; i++) { if (b[i]) continue; b[i] = col; if (C.connected(b, n, col)) out.push(i); b[i] = 0; }
+    return out;
+  }
+  function moveFx(board, n, i, col, src) {
+    if (!window.HexBoard.geom || !root) return;
+    syncFx();
+    var p = cxy(i), S = window.HexBoard.geom.S, gid = G.rec.id;
+    fxAdd('circle', { cx: p[0].toFixed(1), cy: p[1].toFixed(1), r: (S * 0.7).toFixed(1) }, 'ar-ripple ' + NAME[col], 800);
+    var br = bridgesAt(board, n, i, col).slice(0, 2);
+    if (br.length) {
+      setTimeout(function () {
+        if (!G || G.rec.id !== gid) return;
+        br.forEach(function (t) { var q = cxy(t); fxAdd('line', { x1: p[0].toFixed(1), y1: p[1].toFixed(1), x2: q[0].toFixed(1), y2: q[1].toFixed(1) }, 'ar-bridge ' + NAME[col], 1300); });
+        sfx('bridge', { pitch: (i % n) / Math.max(1, n - 1) });
+      }, 140);
+    }
+    // the side that just moved threatens to connect next turn: pulse those cells once (for the player who must answer)
+    var answerer = 3 - col, warn = G.mode === 'local' || (seatOf(answerer) === 'human' && src !== 'human');
+    if (!warn) return;
+    var th = winCells(board, n, col);
+    if (!th.length) return;
+    setTimeout(function () {
+      if (!G || G.rec.id !== gid || G.over) return;
+      th.forEach(function (t) { var q = cxy(t); fxAdd('polygon', { points: hexPts(q[0], q[1], S * 0.96) }, 'ar-threat ' + NAME[col], 1700); });
+      sfx('threat');
+    }, 260);
+  }
+  function hoverGhost(cell) {
+    var fx = root && root.querySelector('#ar-fx'); if (!fx || !G) return;
+    var h = fx.querySelector('.ar-hov');
+    var ok = cell && myTurn() && window.HexBoard.geom && pos().board[idxOf(cell, G.rec.size)] === 0;
+    if (!ok) { if (h) h.style.display = 'none'; return; }
+    if (!h) { h = fxAdd('circle', { r: (window.HexBoard.geom.S * 0.68).toFixed(1) }, 'ar-hov'); }
+    var q = cxy(idxOf(cell, G.rec.size));
+    h.setAttribute('cx', q[0].toFixed(1)); h.setAttribute('cy', q[1].toFixed(1));
+    h.setAttribute('class', 'ar-hov ' + NAME[toMove()]); h.style.display = '';
+  }
+
+  /* ---------- the end of a game: chain lights up stone by stone, edges glow, hexes rise and fall, the card slides up ---------- */
+  function humanEvals() {
+    var out = [], h = G.mode === 'local' ? 0 : G.human;
+    if (!h) return out;
+    Object.keys(G.evals).forEach(function (k) { var v = G.evals[k]; out.push(h === 1 ? v : 1 - v); });
+    return out;
+  }
+  function endStory(winner, reason) {
+    var r = reason, wc = winner, n = G.rec.moves.length, mv = n + ' move' + (n === 1 ? '' : 's');
+    var oppName = function (c) { return seatOf(c) === 'bot' ? botName(G.level) : G.rec.players[NAME[c]].name; };
+    var E = { head: '', sub: '', kind: 'win' };
+    if (G.mode === 'local') {
+      E.head = CAP[wc] + ' wins.';
+      E.sub = r === 'connection' ? 'Joined ' + (wc === 1 ? 'top and bottom' : 'left and right') + ' in ' + mv + '.' : r === 'resign' ? CAP[3 - wc] + ' resigned after ' + mv + '.' : CAP[3 - wc] + '\'s clock ran out after ' + mv + '.';
+      return E;
+    }
+    var youWin = wc === G.human, ev = humanEvals(), lo = ev.length ? Math.min.apply(null, ev) : 0.5;
+    if (youWin) {
+      var grades = Object.keys(G.grades).filter(function (k) { return (+k % 2 === 1) === (G.human === 1); }).map(function (k) { return G.grades[k]; });
+      var clean = grades.length >= 3 ? grades.every(function (g) { return /^(best|excellent|good|forced|swap)$/.test(g); }) : (ev.length >= 4 && lo >= 0.42);
+      E.comeback = lo < 0.28; E.flawless = !E.comeback && clean && n >= 6;
+      if (r === 'connection') { E.head = E.flawless ? 'Flawless.' : E.comeback ? 'What a comeback.' : 'You win.'; E.sub = 'Connected in ' + mv + '.'; }
+      else if (r === 'resign') { E.head = 'You win.'; E.sub = oppName(3 - wc) + ' resigned after ' + mv + '.'; }
+      else { E.head = 'You win on time.'; E.sub = oppName(3 - wc) + '\'s clock ran out after ' + mv + '.'; }
+    } else {
+      E.kind = 'lose';
+      if (r === 'connection') { E.head = oppName(wc) + ' wins.'; E.sub = 'Connected in ' + mv + '.'; }
+      else if (r === 'resign') { E.head = 'Resigned.'; E.sub = 'After ' + mv + '.'; }
+      else { E.head = 'Out of time.'; E.sub = 'Your clock ran out after ' + mv + '.'; }
+    }
+    return E;
+  }
+  function celebrate() {
+    var E = G.endFx; if (!E || !root) return;
+    var gid = G.rec.id, host = root.querySelector('#ar-board');
+    if (host) host.style.setProperty('--ed', (E.path ? Math.min(E.path.length * CH, 1600) : 0) + 'ms');
+    setTimeout(function () { if (G && G.rec.id === gid && G.endFx === E) { E.phase = 'done'; } }, E.delay + 900);
+    if (E.kind !== 'win' || reduced()) return;
+    // particles: small hexes in the winner's colour (and a little gold) rising from the chain, then drifting down
+    var box = root.querySelector('.ar-boardbox'); if (!box || !box.getBoundingClientRect) return;
+    var cv = document.createElement('canvas'); cv.className = 'ar-cv'; box.appendChild(cv);
+    var rb = box.getBoundingClientRect(), dpr = Math.min(2, window.devicePixelRatio || 1);
+    cv.width = Math.round(rb.width * dpr); cv.height = Math.round(rb.height * dpr);
+    var ctx = cv.getContext && cv.getContext('2d'); if (!ctx) { cv.remove(); return; }
+    ctx.scale(dpr, dpr);
+    var cs = getComputedStyle(root), col = (cs.getPropertyValue(E.colour === 1 ? '--red' : '--blue') || (E.colour === 1 ? '#c8382c' : '#2a5fb0')).trim(), gold = (cs.getPropertyValue('--gold') || '#9a7420').trim();
+    var src = [];
+    (E.path && E.path.length ? E.path : []).forEach(function (i, k) {
+      var st = root.querySelector('#ar-board [data-i="' + i + '"]'); if (!st) return;
+      var q = st.getBoundingClientRect(); src.push({ x: q.left + q.width / 2 - rb.left, y: q.top + q.height / 2 - rb.top, t: k * CH, s: q.width });
+    });
+    if (!src.length) src.push({ x: rb.width / 2, y: rb.height / 2, t: 0, s: 30 });
+    var per = Math.max(4, Math.min(12, Math.round(150 / src.length))), P2 = [];
+    src.forEach(function (o) {
+      for (var j = 0; j < per; j++) {
+        var a = -Math.PI / 2 + (Math.random() - 0.5) * 2.2, v = 120 + Math.random() * 230;
+        P2.push({ x: o.x + (Math.random() - 0.5) * o.s * 0.5, y: o.y + (Math.random() - 0.5) * o.s * 0.5, vx: Math.cos(a) * v, vy: Math.sin(a) * v, t0: o.t + Math.random() * 120,
+          life: 1300 + Math.random() * 900, r: 2.5 + Math.random() * 3.5, rot: Math.random() * 6, vr: (Math.random() - 0.5) * 8, c: Math.random() < 0.22 ? gold : col });
+      }
+    });
+    var t0 = performance.now(), last = t0, end = Math.max.apply(null, P2.map(function (p) { return p.t0 + p.life; }));
+    function frame(t) {
+      if (!G || G.rec.id !== gid || !cv.isConnected) { cv.remove(); return; }
+      var dt = Math.min(0.05, (t - last) / 1000), el = t - t0; last = t;
+      ctx.clearRect(0, 0, rb.width, rb.height);
+      P2.forEach(function (p) {
+        var a = el - p.t0; if (a < 0 || a > p.life) return;
+        p.vy += 520 * dt; p.vx *= 0.985; p.vy *= 0.985; p.x += p.vx * dt; p.y += p.vy * dt; p.rot += p.vr * dt;
+        var f = a / p.life, al = f < 0.1 ? f / 0.1 : f > 0.6 ? (1 - f) / 0.4 : 1;
+        ctx.globalAlpha = Math.max(0, al) * 0.9; ctx.fillStyle = p.c; ctx.beginPath();
+        for (var k = 0; k < 6; k++) { var an = p.rot + k * Math.PI / 3, px = p.x + p.r * Math.cos(an), py = p.y + p.r * Math.sin(an); if (k) ctx.lineTo(px, py); else ctx.moveTo(px, py); }
+        ctx.closePath(); ctx.fill();
+      });
+      if (el < end) requestAnimationFrame(frame); else cv.remove();
+    }
+    requestAnimationFrame(frame);
+  }
+  function countUp(el, from, to, delay) {
+    if (!el || from === to) return;
+    if (reduced()) { el.textContent = to; return; }
+    el.textContent = from;
+    setTimeout(function () {
+      var t0 = performance.now();
+      (function f(t) { var k = Math.min(1, (t - t0) / 900), e = 1 - Math.pow(1 - k, 3); el.textContent = Math.round(from + (to - from) * e); if (k < 1 && el.isConnected) requestAnimationFrame(f); })(t0);
+    }, delay);
+  }
+
   function fallbackMove() {
     var p = pos(), n = G.rec.size, free = [];
     for (var i = 0; i < n * n; i++) if (!p.board[i]) free.push(i);
@@ -355,13 +574,14 @@
     return cname(free[Math.floor(Math.random() * free.length)], n);
   }
   function botExplain(mv, r, p) {
-    var who = (LEVELS[G.level] || LEVELS[2]).name;
+    var who = botName(G.level);
     if (mv === 'swap') { var f = C.parseCell(G.rec.moves[0].m); return who + ' swapped, so your opening stone is now blue at ' + C.cellName(f.r, f.c) + '. You move again.'; }
     var why = r && r.why ? String(r.why) : '';
     if (why && /^(Red|Blue) /.test(why)) why = why.replace(/^(Red|Blue) /, '');
     return who + ' played <b>' + esc(mv) + '</b>' + (why ? ', which ' + esc(lc(noDot(why))) + '.' : '.');
   }
   function flagged(col) {
+    sfx('flag');
     if (G.mode === 'online' && N && N.room && col === G.human) { try { N.room.send({ t: 'timeout' }); } catch (e) { /* ignore */ } }
     end(3 - col, 'timeout');
     return false;
@@ -378,8 +598,30 @@
       var d = Math.round(32 * (sc - exp)); P.rating += d; P.rated++; if (sc) P.wins++; else P.losses++; G.ratingDelta = d; savePrefs();
     }
     saveRecord(G.rec);
-    snd('end');
+    // story, streak and first wins against each bot
+    var E = endStory(winner, reason), p = pos(), rm = reduced();
+    E.colour = winner; E.path = reason === 'connection' ? C.winPath(p.board, G.rec.size, winner) : null;
+    E.delay = rm ? 0 : E.path ? Math.min(E.path.length * CH, 1600) + 380 : 260; E.phase = 'live';
+    if (G.mode === 'local' || G.mode === 'online') E.kind = G.mode === 'local' || winner === G.human ? 'win' : 'lose';
+    if (hasBot() && !G.fromPos && !G.counted) {
+      G.counted = true;
+      if (winner === G.human) {
+        P.streak++; P.bestStreak = Math.max(P.bestStreak, P.streak);
+        var bk = String(G.level), list = P.beaten[bk] || [];
+        if (list.indexOf(G.rec.size) < 0) { list.push(G.rec.size); P.beaten[bk] = list; E.unlock = 'First win against ' + botName(G.level) + ' on ' + G.rec.size + '\u00d7' + G.rec.size + '.'; }
+      } else P.streak = 0;
+      savePrefs();
+      if (P.streak >= 2 && winner === G.human) E.streak = P.streak + ' wins in a row.';
+    }
+    if (hasBot() && P.chat && window.HexPersona && window.HexPersona.say) {
+      var ev = winner === G.human ? 'lose' : reason === 'resign' ? 'resign' : reason === 'timeout' ? 'timeout' : 'win';
+      try { E.line = window.HexPersona.say(G.level, ev, { ply: G.rec.moves.length, size: G.rec.size, playerName: P.cfg.name, name: P.cfg.name, evalBot: winner === G.human ? 0 : 1 }); } catch (e) { E.line = null; }
+      if (!E.line && ev !== 'win' && ev !== 'lose') { try { E.line = window.HexPersona.say(G.level, winner === G.human ? 'lose' : 'win', {}); } catch (e) { /* ignore */ } }
+    }
+    G.endFx = E; G.cardShown = false; G.bubble = null;
+    sfx(E.kind === 'win' ? 'win' : 'lose'); buzz(E.kind === 'win' ? 'win' : 'lose');
     renderAll();
+    celebrate();
   }
   function undo() {
     if (!canUndo()) return;
@@ -394,7 +636,7 @@
     if (sn) { G.ms[1] = sn[1]; G.ms[2] = sn[2]; }
     Object.keys(G.evals).forEach(function (k) { if (+k > ply) delete G.evals[k]; });
     Object.keys(G.grades).forEach(function (k) { if (+k > ply) delete G.grades[k]; });
-    if (G.over) { G.over = false; G.rec.result = null; G.rec.ended = null; }
+    if (G.over) { G.over = false; G.rec.result = null; G.rec.ended = null; G.endFx = null; G.cardShown = false; var cv = root && root.querySelector('.ar-cv'); if (cv) cv.remove(); }
     G.fb = null; G.pend = null; G.botNote = ''; G.hint = null; G.preview = null; G.fresh = -1; G.turnT0 = now(); G.flash = 'Move taken back.';
     nextTurn();
   }
@@ -451,7 +693,8 @@
         el.textContent = fmt(r);
         var low = r < Math.min(20000, G.rec.clock.initialMs * 0.2);
         el.classList.toggle('ar-low', low);
-        if (low && c === toMove() && !G.lowWarned[c] && seatOf(c) === 'human') { G.lowWarned[c] = true; snd('low'); }
+        if (low && c === toMove() && !G.lowWarned[c] && seatOf(c) === 'human') { G.lowWarned[c] = true; sfx('lowtime'); if (hasBot()) say('lowtime'); }
+        if (c === toMove() && seatOf(c) === 'human' && r < 10000 && r > 0) { var sec = Math.ceil(r / 1000); if (G.tickSec !== sec) { if (G.tickSec !== undefined && sec < G.tickSec) sfx('tick', { intensity: 1 - sec / 10 }); G.tickSec = sec; } }
       });
       var s = toMove(), rem = remaining(s);
       if (rem <= 0) {
@@ -459,6 +702,7 @@
         else { G.ms[s] = 0; flagged(s); }
       }
     }
+    renderBubble();
     var bar = root.querySelector('#ar-think-prog');
     if (bar) {
       bar.style.width = (G.over || G.thinkPly !== G.rec.moves.length ? 0 : G.thinkDone ? 100 : Math.min(100, (now() - G.thinkT0) / G.thinkMs * 100)) + '%';
@@ -598,14 +842,14 @@
     var bot = m === 'coach' || m === 'match';
     var html = '<div class="ar-setup">' +
       '<header class="ar-head"><div><h1>Arena</h1><p>Choose how you want to play.</p></div>' +
-      '<div class="ar-rating" title="Your rating from Match games against the bots"><span>Match rating</span><b>' + P.rating + '</b><small>' + P.wins + ' won &middot; ' + P.losses + ' lost</small></div></header>' +
+      '<div class="ar-rating" title="Your rating from Match games against the bots"><span>Match rating</span><b>' + P.rating + '</b><small>' + P.wins + ' won &middot; ' + P.losses + ' lost</small>' + streakHTML() + '</div></header>' +
       '<div class="ar-modes" role="radiogroup" aria-label="Game type">' + Object.keys(MODES).map(function (k) {
         var M = MODES[k], dis = k === 'online' && !net;
         return '<button type="button" role="radio" aria-checked="' + (m === k) + '" class="ar-mode' + (m === k ? ' on' : '') + '" data-mode="' + k + '"' + (dis ? ' disabled' : '') + '><b>' + M.title + '</b><span>' + (dis ? 'Loading the multiplayer module…' : M.text) + '</span></button>';
       }).join('') + '</div><div class="ar-opts">';
     html += optRow('Board', seg('size', [5, 7, 9, 11].map(function (s) { return { v: s, label: s + '&times;' + s }; }), cfg.size), cfg.size === 5 ? 'Quick games, good for a first try.' : cfg.size === 11 ? 'The classic size. Games take a while.' : '');
     if (m !== 'local') html += optRow(m === 'online' ? 'Host plays' : 'You play', seg('colour', [{ v: 'red', label: dot(1) + ' Red' }, { v: 'blue', label: dot(2) + ' Blue' }, { v: 'random', label: 'Random' }], cfg.colour), cfg.colour === 'red' ? 'Red moves first and joins top to bottom.' : cfg.colour === 'blue' ? 'Blue moves second and joins left to right.' : '');
-    if (bot) { var L = LEVELS[cfg.level] || LEVELS[2]; html += optRow('Opponent', seg('level', [1, 2, 3, 4, 5].map(function (l) { return { v: l, label: LEVELS[l].name }; }), cfg.level, 'ar-seg-wrap'), L.desc + ' strength, rated about ' + L.rating + '.'); }
+    if (bot) html += optRow('Opponent', seg('level', [1, 2, 3, 4, 5].map(function (l) { return { v: l, label: esc(botName(l)) }; }), cfg.level, 'ar-seg-wrap') + personaCard(cfg.level));
     if (m === 'coach' || m === 'local') {
       var cv = m === 'local' ? cfg.localCoach : P.coach;
       html += optRow('Coaching', seg('coach', COACH, cv), COACH_NOTE[cv]);
@@ -615,7 +859,8 @@
     if (cfg.tc === 'custom') html += optRow('', '<div class="ar-custom"><label>Minutes <input type="number" min="0.5" max="90" step="0.5" id="ar-cmin" value="' + cfg.customMin + '"></label><label>Seconds per move <input type="number" min="0" max="60" id="ar-cinc" value="' + cfg.customInc + '"></label></div>');
     html += '</div><details class="ar-more" id="ar-more"' + (moreOpen ? ' open' : '') + '><summary>More options</summary><div class="ar-opts">' +
       optRow('Swap rule', seg('swap', [{ v: 'off', label: 'Off' }, { v: 'on', label: 'On' }], cfg.swap ? 'on' : 'off'), 'The second player may take over the first stone. Keeps openings fair.') +
-      optRow('Sound', '<label class="ar-check"><input type="checkbox" id="ar-sound"' + (P.sound ? ' checked' : '') + '> Play a soft click for each move</label>') +
+      optRow('Sound', '<label class="ar-check"><input type="checkbox" id="ar-sound"' + (soundOn() ? ' checked' : '') + '> Sounds for moves, the clock and the end of the game</label>') +
+      (bot ? optRow('Opponent chat', '<label class="ar-check"><input type="checkbox" id="ar-chat"' + (P.chat ? ' checked' : '') + '> Let the bot say the odd word during the game</label>') : '') +
       '</div></details>';
     if (m === 'online') {
       html += '<div class="ar-online"><div class="ar-online-grid"><div><h3>Host a game</h3><p class="ar-muted">Uses the settings above. You get a code to send to your friend.</p>' +
@@ -647,7 +892,8 @@
     var sc = function (id, fn) { var e = root.querySelector(id); if (e) e.onchange = fn; };
     sc('#ar-cmin', function () { P.cfg.customMin = +this.value || 5; savePrefs(); });
     sc('#ar-cinc', function () { P.cfg.customInc = +this.value || 0; savePrefs(); });
-    sc('#ar-sound', function () { P.sound = this.checked; savePrefs(); snd('place'); });
+    sc('#ar-sound', function () { setSound(this.checked); });
+    sc('#ar-chat', function () { P.chat = this.checked; savePrefs(); });
     sc('#ar-same', function () { P.cfg.sameDevice = this.checked; savePrefs(); });
     sc('#ar-name', function () { P.cfg.name = this.value.trim().slice(0, 30) || 'Player'; savePrefs(); });
     var mo = root.querySelector('#ar-more'); if (mo) mo.addEventListener('toggle', function () { moreOpen = mo.open; });
@@ -657,10 +903,23 @@
     bt('#ar-join', function () { var n = root.querySelector('#ar-name'); if (n) { P.cfg.name = n.value.trim().slice(0, 30) || 'Player'; savePrefs(); } var c = root.querySelector('#ar-code').value; lobby = { code: c }; joinOnline(c); });
     root.querySelectorAll('[data-review]').forEach(function (b) { b.onclick = function () { var g = loadGames()[+b.getAttribute('data-review')]; if (g) api.show('review', { game: g }); }; });
   }
+  function streakHTML() {
+    if (P.streak < 2) return '';
+    var k = Math.min(P.streak, 5), marks = '';
+    for (var i = 0; i < k; i++) marks += '<svg viewBox="0 0 10 10" width="8" height="8" aria-hidden="true"><polygon points="' + hexPts(5, 5, 4.6) + '"/></svg>';
+    return '<small class="ar-streak"><span class="ar-streak-m">' + marks + '</span>' + P.streak + ' wins in a row</small>';
+  }
+  function personaCard(l) {
+    var L = LEVELS[l] || LEVELS[2], p = persona(l), sizes = P.beaten[String(l)] || [];
+    var won = sizes.length ? '<p class="ar-unlock">' + HEXTICK + 'You beat ' + esc(botName(l)) + ' on ' + sizes.slice().sort(function (a, b) { return a - b; }).map(function (z) { return z + '&times;' + z; }).join(', ') + '.</p>' : '';
+    if (!p) return '<p class="ar-note">' + L.desc + ' strength, rated about ' + L.rating + '.</p>' + won;
+    return '<div class="ar-persona"><div class="ar-av">' + avatar(l, 48) + '</div><div class="ar-persona-t"><p><b>' + esc(p.name) + '</b>' + (p.title ? ' <span class="ar-muted">' + esc(p.title) + '</span>' : '') + '</p>' +
+      (p.blurb ? '<p class="ar-persona-b">' + esc(p.blurb) + '</p>' : '') + '<p class="ar-note">' + L.desc + ' strength, rated about ' + L.rating + '.</p>' + won + '</div></div>';
+  }
   function summaryLine(m) {
     var cfg = P.cfg, tc = m === 'match' && cfg.tc === 'none' ? '3+2' : cfg.tc, clk = tc === 'none' ? 'no clock' : tc === 'custom' ? tcLabel(tcOf(cfg)) + ' clock' : tc + ' clock';
     var bits = [cfg.size + '&times;' + cfg.size, clk];
-    if (m === 'coach' || m === 'match') bits.unshift((LEVELS[cfg.level] || LEVELS[2]).name);
+    if (m === 'coach' || m === 'match') bits.unshift(esc(botName(cfg.level)));
     if (cfg.swap) bits.push('swap rule');
     if (m === 'match') bits.push('rated');
     return bits.join(' &middot; ');
@@ -694,8 +953,8 @@
     var note = G.mode === 'online' ? 'online games' : G.mode === 'match' ? 'matches' : 'this game';
     root.innerHTML = '<div class="ar-game ar-m-' + G.mode + '">' +
       '<div class="ar-main">' +
-      '<div class="ar-pbar" id="ar-pb-top"></div>' +
-      '<div class="ar-boardbox" id="ar-board"></div>' +
+      '<div class="ar-topwrap"><div class="ar-pbar" id="ar-pb-top"></div><div class="ar-bubble" id="ar-bubble" role="status" aria-live="polite"></div></div>' +
+      '<div class="ar-boardbox"><div id="ar-board"></div><svg class="ar-fx" id="ar-fx" aria-hidden="true"></svg></div>' +
       '<div class="ar-pbar" id="ar-pb-bot"></div>' +
       '<div class="ar-adv" id="ar-adv"></div>' +
       '<div class="ar-status" id="ar-status" aria-live="polite"></div>' +
@@ -704,7 +963,7 @@
       '</div><aside class="ar-side">' +
       (hasCoachPanel() ? '<section class="ar-panel ar-ins" id="ar-ins"></section>'
         : '<section class="ar-panel ar-realcard"><h3>Real game</h3><p class="ar-muted ar-small">No engine help during ' + note + '. Afterwards, Review shows the advantage graph, your accuracy and the move where it turned.</p></section>') +
-      '<section class="ar-panel"><div class="ar-cardh"><h3>Moves</h3><span class="ar-muted ar-small" id="ar-meta"></span></div><div class="ar-moves" id="ar-moves"></div></section>' +
+      '<section class="ar-panel"><div class="ar-cardh"><h3>Moves</h3><span class="ar-muted ar-small ar-meta" id="ar-meta"></span><button type="button" class="ar-icon ar-snd" id="ar-snd" aria-pressed="' + soundOn() + '" aria-label="Sound" title="Sound">' + SPEAKER(soundOn()) + '</button></div><div class="ar-moves" id="ar-moves"></div></section>' +
       (G.mode === 'online' ? '<section class="ar-panel ar-chat"><div class="ar-cardh"><h3>Chat</h3><span class="ar-small" id="ar-netst"></span></div><div class="ar-chatlog" id="ar-chatlog"></div><form id="ar-chatf" class="ar-chatf"><input id="ar-chatin" maxlength="300" placeholder="Say hi" autocomplete="off"><button class="ar-btn ar-btn-o">Send</button></form><button class="ar-link" id="ar-resync">Resync the game</button></section>' : '') +
       '</aside></div>';
     var bh = root.querySelector('#ar-board');
@@ -715,24 +974,29 @@
       if (p.board[idxOf(cell, G.rec.size)] !== 0) return;
       play(cell, 'human');
     });
-    bh.addEventListener('mouseleave', function () { if (G && G.preview) { G.preview = null; renderBoard(); } });
+    bh.addEventListener('mouseleave', function () { hoverGhost(null); if (G && G.preview) { G.preview = null; renderBoard(); } });
+    var hov = window.matchMedia && window.matchMedia('(hover: hover)').matches;
+    if (hov) bh.addEventListener('mousemove', function (e) { var t = e.target.closest ? e.target.closest('[data-c]') : null; var c = t ? t.getAttribute('data-c') : null; if (c !== G.hovCell) { G.hovCell = c; hoverGhost(c); } });
+    var sb = root.querySelector('#ar-snd');
+    sb.onclick = function () { var on = !soundOn(); setSound(on); sb.innerHTML = SPEAKER(soundOn()); sb.setAttribute('aria-pressed', String(soundOn())); };
     if (G.mode === 'online') {
       root.querySelector('#ar-chatf').onsubmit = function (e) { e.preventDefault(); var i = root.querySelector('#ar-chatin'); sendChat(i.value); i.value = ''; };
       root.querySelector('#ar-resync').onclick = function () { if (N && N.room) { try { N.room.send({ t: 'sync', game: G.rec }); N.status = 'Sync sent'; } catch (e) { /* ignore */ } renderChat(); } };
     }
-    G.lastSig = null; G.insBuilt = false;
+    G.lastSig = null; G.insBuilt = false; G.hovCell = null;
   }
   function renderAll() {
     if (!G || view !== 'game' || !root || !root.querySelector('#ar-board')) return;
-    renderBars(); renderAdv(); renderBoard(); renderStatus(); renderOver(); renderActions(); renderInsights(); renderMoves(); renderChat();
+    renderBars(); renderAdv(); renderBoard(); renderStatus(); renderOver(); renderActions(); renderInsights(); renderMoves(); renderChat(); renderBubble();
   }
   function barHTML(col) {
     var p = G.rec.players[NAME[col]], active = !G.over && toMove() === col, s = seatOf(col);
     var sub = s === 'bot' ? (LEVELS[G.level] || LEVELS[2]).desc + ' bot' : s === 'remote' ? 'online' : G.mode === 'local' ? (col === 1 ? 'top to bottom' : 'left to right') : '';
-    var name = s === 'bot' ? (LEVELS[G.level] || LEVELS[2]).name : p.name;
+    var name = s === 'bot' ? botName(G.level) : p.name;
     var thinking = active && (s === 'bot' && G.botThinking) ? '<span class="ar-dots" aria-label="thinking"><i></i><i></i><i></i></span>' : '';
     var res = G.over && G.rec.result && G.rec.result.winner === NAME[col] ? '<span class="ar-won">won</span>' : '';
-    return '<div class="ar-pb ' + NAME[col] + (active ? ' ar-active' : '') + '">' + dot(col) +
+    var av = s === 'bot' ? avatar(G.level, 30) : '';
+    return '<div class="ar-pb ' + NAME[col] + (active ? ' ar-active' : '') + '">' + (av ? '<span class="ar-pav ' + NAME[col] + '">' + av + '</span>' : dot(col)) +
       '<div class="ar-pn"><b>' + esc(name) + '</b>' + (sub ? '<small>' + sub + '</small>' : '') + thinking + res + '</div>' +
       (G.clockOn ? '<div class="ar-clock' + (active ? ' ar-run' : '') + '" id="ar-clock-' + col + '">' + fmt(remaining(col)) + '</div>' : '') + '</div>';
   }
@@ -755,6 +1019,12 @@
     var e = G.over && G.rec.result ? (G.rec.result.winner === 'red' ? 1 : 0) : (typeof live === 'number' ? live : curEval());
     if (!el.firstChild) el.innerHTML = '<span class="ar-adv-l red"></span><div class="ar-advbar" title="Winning chances, as the engine sees them"><i class="ar-adv-r"></i></div><span class="ar-adv-l blue"></span><svg class="ar-spark" viewBox="0 0 100 20" preserveAspectRatio="none" aria-hidden="true"></svg>';
     el.querySelector('.ar-adv-r').style.width = (e * 100).toFixed(1) + '%';
+    if (typeof live !== 'number' && !G.over) {
+      if (typeof G.advPrev === 'number' && Math.abs(e - G.advPrev) > 0.15 && G.advPly !== G.rec.moves.length) {
+        var ab = el.querySelector('.ar-advbar'); ab.classList.remove('ar-swing'); void ab.offsetWidth; ab.classList.add('ar-swing');
+      }
+      if (G.advPly !== G.rec.moves.length || G.advPrev === undefined) { G.advPrev = e; G.advPly = G.rec.moves.length; }
+    }
     el.querySelector('.ar-adv-l.red').textContent = 'Red ' + pct(e);
     el.querySelector('.ar-adv-l.blue').textContent = pct(1 - e) + ' Blue';
     var ks = Object.keys(G.evals).map(Number).sort(function (a, b) { return a - b; }), n = Math.max(G.rec.moves.length, 1);
@@ -765,7 +1035,7 @@
   }
   function boardOpts() {
     var g = G.rec, n = g.size, p = pos(), w = C.winner(p.board, n), mine = myTurn();
-    var o = { cols: n, rows: n, board: p.board, edges: { top: 'red', bottom: 'red', left: 'blue', right: 'blue' }, cls: 'ar-b' + (G.over ? ' ar-done' : ''),
+    var o = { cols: n, rows: n, board: p.board, edges: { top: 'red', bottom: 'red', left: 'blue', right: 'blue' }, cls: 'ar-b' + (G.over ? ' ar-done' : '') + endCls(w),
       last: p.last ? idxOf(p.last, n) : null, path: w ? C.winPath(p.board, n, w) : null, clickable: mine, ghost: [], dots: [], hint: G.hint, scale: 2.2 };
     var T = G.thinkPly === g.moves.length ? G.think : null, col = p.toMove;
     if (!G.over && insightsOn() && T && seatOf(col) === 'human') {
@@ -784,6 +1054,12 @@
     }
     return o;
   }
+  function endCls(w) {
+    var E = G.endFx; if (!G.over || !E) return '';
+    var c = ' ar-dim-' + NAME[3 - E.colour];
+    if (w) c += (E.phase === 'live' ? ' ar-cele' : ' ar-celed') + ' ar-cele-' + NAME[w] + (E.kind === 'lose' ? ' ar-quiet' : '');
+    return c;
+  }
   function renderBoard(force) {
     var host = root && root.querySelector('#ar-board'); if (!host || !G) return;
     var o = boardOpts(), sig = JSON.stringify([G.rec.moves.length, o.ghost, o.dots, o.heat, o.hint, o.clickable, o.path, G.over]);
@@ -791,13 +1067,15 @@
     G.lastSig = sig;
     if (G.fresh >= 0) { o.fresh = G.fresh; G.fresh = -1; }
     host.innerHTML = '<div class="boardwrap">' + window.HexBoard.svg(o) + '</div>';
+    syncFx();
+    if (G.hovCell) hoverGhost(G.hovCell);
   }
   function renderStatus() {
     var el = root && root.querySelector('#ar-status'); if (!el || !G) return;
     var col = toMove(), s = seatOf(col), t;
     if (G.over) t = '';
     else if (G.mode === 'online' && N && !N.open) t = '<span class="ar-warn">' + esc(N.status || 'Not connected') + '</span>';
-    else if (s === 'bot') t = '<span class="ar-muted">' + esc((LEVELS[G.level] || LEVELS[2]).name) + ' is thinking…</span>';
+    else if (s === 'bot') t = '<span class="ar-muted">' + esc(botName(G.level)) + ' is thinking…</span>';
     else if (s === 'remote') t = '<span class="ar-muted">Waiting for ' + esc(G.rec.players[NAME[col]].name) + '…</span>';
     else t = '<b>' + (G.mode === 'local' ? CAP[col] + ' to move' : 'Your move') + '</b> <span class="ar-muted">&middot; ' + (col === 1 ? 'join top and bottom' : 'join left and right') + '</span>';
     if (!G.over && s === 'human' && G.rec.swap && G.rec.moves.length === 1) {
@@ -830,21 +1108,31 @@
   }
   function renderOver() {
     var el = root && root.querySelector('#ar-over'); if (!el || !G) return;
-    if (!G.over || !G.rec.result) { el.innerHTML = ''; el.className = 'ar-over'; return; }
-    var r = G.rec.result, wc = r.winner === 'red' ? 1 : 2, youWin = G.mode !== 'local' && wc === G.human, youLose = G.mode !== 'local' && !youWin;
-    var title = G.mode === 'local' ? CAP[wc] + ' wins' : youWin ? 'You won' : (seatOf(wc) === 'bot' ? (LEVELS[G.level] || LEVELS[2]).name : G.rec.players[r.winner].name) + ' won';
-    var how = { connection: 'by joining ' + (wc === 1 ? 'top and bottom' : 'left and right'), resign: 'by resignation', timeout: 'on time' }[r.reason] || r.reason;
-    var rd = G.ratingDelta !== null && G.ratingDelta !== undefined ? ' <span class="ar-rd ' + (G.ratingDelta >= 0 ? 'up' : 'down') + '">Rating ' + P.rating + ', ' + (G.ratingDelta >= 0 ? '+' : '&minus;') + Math.abs(G.ratingDelta) + '</span>' : '';
+    if (!G.over || !G.rec.result) { el.innerHTML = ''; el.className = 'ar-over'; el.__sig = null; return; }
+    var r = G.rec.result, wc = r.winner === 'red' ? 1 : 2, youLose = G.mode !== 'local' && wc !== G.human;
+    var E = G.endFx || endStory(wc, r.reason);
+    var sig = JSON.stringify([G.rec.id, r, G.mode === 'online' && N ? [N.rematchAsked, N.rematchMine, N.open] : 0, canUndo(), G.ratingDelta]);
+    if (el.__sig === sig && el.innerHTML) return;
+    el.__sig = sig;
+    var first = !G.cardShown; G.cardShown = true;
+    var d = G.ratingDelta, hasRd = d !== null && d !== undefined;
+    var rd = hasRd ? ' <span class="ar-rd ' + (d >= 0 ? 'up' : 'down') + '">Rating <b class="ar-rnum">' + P.rating + '</b> ' + (d >= 0 ? '+' : '&minus;') + Math.abs(d) + '</span>' : '';
     var hasRev = !!(window.DojoViews && window.DojoViews.review);
     var rm = '';
     if (G.mode === 'online') rm = N && N.rematchAsked ? '<button class="ar-btn ar-btn-o" data-o="rematch">Accept rematch</button>' : N && N.rematchMine ? '<button class="ar-link" disabled>Rematch offered…</button>' : '<button class="ar-link" data-o="rematch"' + (N && N.open ? '' : ' disabled') + '>Rematch</button>';
     else rm = '<button class="ar-link" data-o="rematch">' + (G.mode !== 'local' ? 'Rematch, colours swapped' : 'Rematch') + '</button>';
-    el.className = 'ar-over on ' + (youLose ? 'lose' : 'win') + ' ' + r.winner;
-    el.innerHTML = '<div class="ar-over-t">' + dot(wc) + ' ' + esc(title) + '</div><p class="ar-over-s">' + esc(how) + ', after ' + G.rec.moves.length + ' moves.' + rd + '</p>' +
+    var quote = E.line ? '<div class="ar-quote">' + (hasBot() ? '<span class="ar-qav">' + avatar(G.level, 26) + '</span>' : '') + '<p><q>' + esc(E.line) + '</q> <span class="ar-muted">&mdash; ' + esc(botName(G.level)) + '</span></p></div>' : '';
+    var extras = (E.unlock ? '<p class="ar-unlock">' + HEXTICK + esc(E.unlock) + '</p>' : '') + (E.streak && !E.unlock ? '<p class="ar-unlock ar-unlock-s">' + esc(E.streak) + '</p>' : '');
+    el.className = 'ar-over on ' + (youLose ? 'lose' : 'win') + ' ' + r.winner + ' ar-r-' + r.reason + (first ? ' ar-enter' : '');
+    el.style.setProperty('--d', (first ? E.delay || 0 : 0) + 'ms');
+    el.innerHTML = '<div class="ar-over-t"><span class="ar-over-bar ' + r.winner + '"></span>' + esc(E.head) + '</div><p class="ar-over-s">' + esc(E.sub) + rd + '</p>' + quote + extras +
       (youLose && G.mode !== 'online' ? '<p class="ar-over-tip">Review shows the move where the game turned.</p>' : '') +
       '<div class="ar-row">' + (hasRev ? '<button class="ar-btn ar-btn-p" data-o="review">Review the game</button>' : '<button class="ar-btn" disabled title="Review module not loaded">Review</button>') + rm +
       (G.mode === 'coach' && canUndo() ? '<button class="ar-link" data-o="undo">Take back</button>' : '') +
       '<button class="ar-link" data-o="share">Copy link</button><button class="ar-link" data-o="new">New game</button></div>';
+    if (first) setTimeout(function () { if (!el.isConnected || !G || !G.over) return; var rc = el.getBoundingClientRect(); if (rc.bottom > window.innerHeight) { try { el.scrollIntoView({ block: 'nearest', behavior: reduced() ? 'auto' : 'smooth' }); } catch (e) { /* ignore */ } } }, (E.delay || 0) + 120);
+    if (first && hasRd) countUp(el.querySelector('.ar-rnum'), P.rating - d, P.rating, (E.delay || 0) + 350);
+    if (first && !reduced()) setTimeout(function () { var b = el.querySelector('[data-o="review"]'); if (b && G && G.over && !document.activeElement.closest('input,textarea')) { try { b.focus({ preventScroll: true }); } catch (e) { /* ignore */ } } }, (E.delay || 0) + 500);
     el.querySelectorAll('[data-o]').forEach(function (b) {
       b.onclick = function () {
         var a = b.getAttribute('data-o');
@@ -903,13 +1191,17 @@
     // grade of your last move
     var fb = G.fb, fbHtml = '';
     if (fb && fb.cls === 'pending') fbHtml = '<span class="ar-spin"></span> ' + esc(fb.text);
-    else if (fb && fb.cls && GRADE[fb.cls]) fbHtml = '<span class="ar-g ar-g-' + fb.cls + '">' + GRADE[fb.cls][0] + '</span> &mdash; ' + esc(fb.text);
+    else if (fb && fb.cls && GRADE[fb.cls]) fbHtml = (fb.brilliant ? HEXTICK : '') + '<span class="ar-g ar-g-' + fb.cls + '">' + (fb.brilliant ? 'Best, and the only one' : GRADE[fb.cls][0]) + '</span> &mdash; ' + esc(fb.text);
     else if (fb) fbHtml = '<span class="ar-muted">' + esc(fb.text) + '</span>';
     set('#ar-fb', on && !!fbHtml, fbHtml);
+    if (on && fb && fb.anim && !fb.animDone) {
+      fb.animDone = true; var fe = box.querySelector('#ar-fb');
+      fe.classList.remove('ar-fl', 'ar-shake'); void fe.offsetWidth; fe.classList.add(fb.anim);
+    }
     // best move: one line
     var b0 = T && T.best && T.best[0], bestHtml;
     if (G.over) bestHtml = '';
-    else if (!humanTurn) bestHtml = '<p class="ar-muted">' + (seatOf(col) === 'bot' ? 'Waiting for ' + esc((LEVELS[G.level] || LEVELS[2]).name) + '.' : 'Waiting for your turn.') + '</p>';
+    else if (!humanTurn) bestHtml = '<p class="ar-muted">' + (seatOf(col) === 'bot' ? 'Waiting for ' + esc(botName(G.level)) + '.' : 'Waiting for your turn.') + '</p>';
     else if (!b0) bestHtml = '<p class="ar-muted">Reading the position…</p>';
     else {
       var pv = (b0.pv && b0.pv.length ? b0.pv : [b0.cell]).slice(0, 6);
@@ -995,6 +1287,7 @@
       if (pop && !pop.hidden && !(e.target.closest && e.target.closest('#ar-pop, #ar-cog'))) { pop.hidden = true; var cg = root.querySelector('#ar-cog'); if (cg) cg.setAttribute('aria-expanded', 'false'); }
     });
     document.addEventListener('visibilitychange', onVis);
+    window.addEventListener('resize', function () { if (G && view === 'game') syncFx(); });
     ticker = setInterval(tick, 100);
   }
   function setupClicks() {

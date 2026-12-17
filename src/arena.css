@@ -244,3 +244,115 @@ svg.board .arrow.bad line { stroke: #d93025; } svg.board .arrow.bad polygon { fi
 svg.board .badge.good circle { fill: #1f9d55; } svg.board .badge.bad circle { fill: #d93025; } svg.board .badge.warn circle { fill: #f0802a; }
 svg.board .badge.gold.good circle { fill: #1f9d55; } svg.board .badge.gold.bad circle { fill: #d93025; } svg.board .badge.gold.warn circle { fill: #f0802a; }
 svg.board .badge.good text, svg.board .badge.bad text, svg.board .badge.warn text { fill: #fff; }
+
+/* =====================================================================================================
+   Soul: motion and personality. Transforms and opacity only; reduced motion gets plain states.
+   ===================================================================================================== */
+/* stones settle in; a soft ripple spreads on the cell (drawn on the overlay #ar-fx) */
+svg.board .stone.fresh { animation: ar-settle .32s cubic-bezier(.2,.8,.25,1.1) both; }
+@keyframes ar-settle { 0% { transform: scale(1.15); opacity: .2; } 55% { transform: scale(.97); opacity: 1; } 100% { transform: scale(1); } }
+.ar-fx { position: absolute; left: 0; top: 0; width: 100%; height: 100%; pointer-events: none; overflow: visible; }
+.ar-fx * { pointer-events: none; transform-box: fill-box; transform-origin: center; }
+.ar-ripple { fill: none; stroke-width: 2; animation: ar-ripple .75s ease-out forwards; }
+.ar-ripple.red { stroke: var(--red); } .ar-ripple.blue { stroke: var(--blue); }
+@keyframes ar-ripple { from { transform: scale(.9); opacity: .45; } to { transform: scale(1.55); opacity: 0; } }
+.ar-hov { opacity: .28; stroke: var(--stone-line); stroke-width: 1; transition: opacity .12s; }
+.ar-hov.red { fill: var(--red); } .ar-hov.blue { fill: var(--blue); }
+.ar-bridge { stroke-width: 3; stroke-linecap: round; stroke-dasharray: 5 6; animation: ar-bridge 1.25s ease-out forwards; }
+.ar-bridge.red { stroke: var(--red); } .ar-bridge.blue { stroke: var(--blue); }
+@keyframes ar-bridge { 0% { opacity: 0; stroke-dashoffset: 22; } 25% { opacity: .7; } 100% { opacity: 0; stroke-dashoffset: 0; } }
+.ar-threat { animation: ar-threat 1.6s ease-in-out forwards; opacity: 0; }
+.ar-threat.red { fill: var(--red); } .ar-threat.blue { fill: var(--blue); }
+@keyframes ar-threat { 0%, 100% { opacity: 0; } 25% { opacity: .32; } 50% { opacity: .08; } 72% { opacity: .26; } }
+svg.board.ar-b .last { animation: ar-last .4s ease-out both; }
+@keyframes ar-last { from { opacity: 0; } }
+
+/* end of game: the chain lights up stone by stone, then the two edges it joins glow */
+svg.board.ar-cele .stone.inpath { animation: ar-light .6s calc(var(--k) * 75ms) cubic-bezier(.2,.8,.3,1) both; }
+@keyframes ar-light { 0% { transform: scale(1); } 35% { transform: scale(1.2); opacity: 1; } 100% { transform: scale(1); } }
+svg.board.ar-b .stone.inpath { transform-box: fill-box; transform-origin: center; }
+svg.board.ar-cele .win { transform-box: fill-box; transform-origin: center; animation: ar-ring .55s calc(var(--k) * 75ms) ease-out both; }
+@keyframes ar-ring { 0% { opacity: 0; transform: scale(.55); } 60% { opacity: 1; transform: scale(1.08); } 100% { opacity: 1; transform: scale(1); } }
+svg.board.ar-cele-red .edge.red, svg.board.ar-cele-blue .edge.blue { animation: ar-edge 1.4s var(--ed, 0ms) ease-out both; }
+svg.board.ar-celed.ar-cele-red .edge.red, svg.board.ar-celed.ar-cele-blue .edge.blue { animation: none; stroke-width: 8; }
+@keyframes ar-edge { 0% { stroke-width: 6; } 30% { stroke-width: 12; opacity: .85; } 100% { stroke-width: 8; opacity: 1; } }
+svg.board.ar-quiet .win { stroke: var(--muted); }
+svg.board.ar-quiet.ar-cele .stone.inpath { animation-duration: .9s; }
+svg.board.ar-dim-red .stone.red:not(.inpath), svg.board.ar-dim-blue .stone.blue:not(.inpath) { animation: ar-dim .9s var(--ed, 0ms) ease-out both; }
+svg.board.ar-celed.ar-dim-red .stone.red:not(.inpath), svg.board.ar-celed.ar-dim-blue .stone.blue:not(.inpath) { animation: none; opacity: .6; }
+@keyframes ar-dim { to { opacity: .6; } }
+.ar-cv { position: absolute; left: 0; top: 0; width: 100%; height: 100%; pointer-events: none; z-index: 3; }
+
+/* result card: slides up once the chain has finished */
+.ar-over.on.ar-enter { animation: ar-up .55s var(--d, 0ms) cubic-bezier(.2,.8,.2,1) both; }
+@keyframes ar-up { from { opacity: 0; transform: translateY(14px); } to { opacity: 1; transform: none; } }
+.ar-over-t { font-size: 1.75rem; line-height: 1.15; }
+.ar-over-bar { width: 4px; height: 1.1em; border-radius: 2px; flex: none; }
+.ar-over-bar.red { background: var(--red); } .ar-over-bar.blue { background: var(--blue); }
+.ar-over.lose .ar-over-t { font-size: 1.45rem; }
+.ar-over.ar-r-resign .ar-over-t, .ar-over.ar-r-timeout .ar-over-t { font-size: 1.4rem; }
+.ar-rnum { font-weight: 650; font-variant-numeric: tabular-nums; }
+.ar-quote { display: flex; gap: 10px; align-items: center; margin: 2px 0 12px; }
+.ar-quote p { margin: 0; font-family: var(--serif, Georgia, serif); font-style: italic; font-size: 1.02rem; }
+.ar-quote q { quotes: "\201C" "\201D"; }
+.ar-qav, .ar-av, .ar-pav { display: inline-flex; flex: none; line-height: 0; }
+.ar-qav svg, .ar-av svg, .ar-pav svg { display: block; border-radius: 50%; }
+.ar-unlock { display: flex; align-items: center; gap: 6px; font-size: .88rem; color: var(--gold, #9a7420); margin: 4px 0 10px; font-weight: 600; }
+.ar-unlock-s { color: var(--muted); font-weight: 500; }
+.ar-hextick { flex: none; vertical-align: -2px; margin-right: 4px; }
+.ar-hextick polygon { fill: var(--gold, #9a7420); }
+
+/* coach line: a gold underline sweeps under a best move; a mistake gets a small shake */
+.ar-fb { position: relative; }
+.ar-fb.ar-fl::after { content: ""; position: absolute; left: 0; bottom: -3px; height: 1.5px; width: 100%; background: var(--gold, #9a7420); transform-origin: left; animation: ar-sweep .9s cubic-bezier(.3,.8,.2,1) forwards; }
+@keyframes ar-sweep { 0% { transform: scaleX(0); opacity: 1; } 60% { transform: scaleX(1); opacity: 1; } 100% { transform: scaleX(1); opacity: 0; } }
+.ar-fb.ar-shake { animation: ar-shake .38s ease-in-out; }
+@keyframes ar-shake { 20% { transform: translateX(-3px); } 45% { transform: translateX(3px); } 70% { transform: translateX(-1.5px); } 100% { transform: none; } }
+.ar-fb .ar-hextick { margin-right: 6px; }
+
+/* advantage bar: a short highlight when the game swings */
+.ar-advbar.ar-swing { animation: ar-swing .9s ease-out; }
+@keyframes ar-swing { 0% { box-shadow: 0 0 0 0 color-mix(in srgb, var(--gold, #9a7420) 0%, transparent); transform: scaleY(1); } 25% { box-shadow: 0 0 0 3px color-mix(in srgb, var(--gold, #9a7420) 35%, transparent); transform: scaleY(1.6); } 100% { box-shadow: 0 0 0 0 transparent; transform: scaleY(1); } }
+
+/* the bot: avatar in its bar, a short speech bubble under it */
+.ar-topwrap { position: relative; }
+.ar-pav { width: 30px; height: 30px; border-radius: 50%; box-shadow: 0 0 0 2px var(--bg), 0 0 0 3px transparent; transition: box-shadow .2s; }
+.ar-pb.ar-active .ar-pav.red { box-shadow: 0 0 0 2px var(--bg), 0 0 0 3.5px var(--red); }
+.ar-pb.ar-active .ar-pav.blue { box-shadow: 0 0 0 2px var(--bg), 0 0 0 3.5px var(--blue); }
+.ar-bubble { position: absolute; left: 4px; top: calc(100% + 4px); z-index: 4; max-width: min(340px, 86%); background: var(--panel); color: var(--ink); border: 1px solid var(--line);
+  border-radius: 12px; padding: 7px 12px; font-family: var(--serif, Georgia, serif); font-style: italic; font-size: .95rem; line-height: 1.35; box-shadow: var(--shadow-lg);
+  opacity: 0; transform: translateY(-4px) scale(.98); transform-origin: 14px 0; transition: opacity .25s, transform .3s cubic-bezier(.2,.8,.2,1); pointer-events: none; visibility: hidden; }
+.ar-bubble::before { content: ""; position: absolute; left: 12px; top: -6px; width: 10px; height: 10px; background: var(--panel); border-left: 1px solid var(--line); border-top: 1px solid var(--line); transform: rotate(45deg); }
+.ar-bubble.on { opacity: 1; transform: none; visibility: visible; }
+
+/* setup: the opponent as a character; win streak */
+.ar-persona { display: flex; gap: 14px; align-items: flex-start; margin-top: 12px; }
+.ar-av { width: 48px; height: 48px; }
+.ar-persona-t p { margin: 0; }
+.ar-persona-t .ar-note { margin-top: 2px; }
+.ar-persona-b { font-size: .9rem; color: var(--ink); margin-top: 2px !important; max-width: 52ch; }
+.ar-persona .ar-unlock { margin: 6px 0 0; }
+.ar-streak { display: flex !important; align-items: center; justify-content: flex-end; gap: 6px; margin-top: 3px; color: var(--gold, #9a7420) !important; font-weight: 600; }
+.ar-streak-m { display: inline-flex; gap: 2px; }
+.ar-streak-m polygon { fill: var(--gold, #9a7420); }
+.ar-meta { margin-left: auto; }
+.ar-snd { width: 28px; height: 28px; align-self: center; }
+.ar-snd[aria-pressed="false"] { opacity: .6; }
+
+@media (max-width: 520px) {
+  .ar-over-t { font-size: 1.45rem; }
+  .ar-bubble { font-size: .84rem; left: 44px; top: 50%; max-width: calc(100% - 52px); padding: 5px 10px; transform: translate(-4px, -50%) scale(.98); transform-origin: 0 50%; }
+  .ar-bubble.on { transform: translateY(-50%); }
+  .ar-bubble::before { left: -6px; top: calc(50% - 5px); border-top: 0; border-bottom: 1px solid var(--line); }
+  .ar-av { width: 40px; height: 40px; }
+  .ar-av svg { width: 40px; height: 40px; }
+}
+@media (prefers-reduced-motion: reduce) {
+  .ar-over.on.ar-enter { animation: ar-fadein .2s both !important; }
+  .ar-bubble { transition: opacity .2s !important; transform: none; }
+  .ar-fx .ar-ripple, .ar-fx .ar-bridge { display: none; }
+  .ar-fx .ar-threat { animation: none !important; opacity: .22; }
+  svg.board.ar-cele-red .edge.red, svg.board.ar-cele-blue .edge.blue { stroke-width: 8; }
+  svg.board.ar-dim-red .stone.red:not(.inpath), svg.board.ar-dim-blue .stone.blue:not(.inpath) { opacity: .6; }
+}
+@keyframes ar-fadein { from { opacity: 0; } }

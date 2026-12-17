@@ -15,7 +15,7 @@ const SRC = path.join(ROOT, 'src');
 const DIST = path.join(ROOT, 'dist');
 const PUB = path.join(ROOT, 'public');
 
-const MODULES = ['core.js', 'board.js', 'engine.js', 'net.js', 'app.js', 'arena.js', 'review.js'];
+const MODULES = ['core.js', 'board.js', 'engine.js', 'net.js', 'sfx.js', 'persona.js', 'app.js', 'arena.js', 'review.js'];
 const WORKER_MODULES = ['core.js', 'engine.js'];
 const STYLES = ['style.css', 'arena.css', 'review.css'];
 // [id, label]; a tab is shown only if its module exists (or it is one of app.js's own tabs)

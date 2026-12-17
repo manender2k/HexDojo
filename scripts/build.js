@@ -65,10 +65,15 @@ function main() {
 <meta charset="utf-8">
 <meta name="viewport" content="width=device-width, initial-scale=1, viewport-fit=cover">
 <meta name="color-scheme" content="light dark">
-<meta name="theme-color" content="#d8362b">
+<meta name="theme-color" content="#f4f1ea" media="(prefers-color-scheme: light)">
+<meta name="theme-color" content="#0f1117" media="(prefers-color-scheme: dark)">
+<meta name="apple-mobile-web-app-capable" content="yes">
+<meta name="apple-mobile-web-app-status-bar-style" content="black-translucent">
+<meta name="apple-mobile-web-app-title" content="Hex Dojo">
 <meta name="description" content="Hex Dojo: learn, practise and master the board game Hex. Coached games against a bot, timed matches, online multiplayer and chess.com-style game review.">
 <link rel="manifest" href="manifest.webmanifest">
 <link rel="icon" href="icon.svg" type="image/svg+xml">
+<link rel="apple-touch-icon" href="apple-touch-icon.png">
 <title>Hex Dojo</title>
 <style>
 ${css}
@@ -76,7 +81,7 @@ ${css}
 </head>
 <body>
 <header class="top"><div class="top-in">
-  <div class="brand"><svg viewBox="0 0 26 26" aria-hidden="true"><polygon points="13,1 23.4,7 23.4,19 13,25 2.6,19 2.6,7" fill="var(--red)"/><polygon points="13,7 18.2,10 18.2,16 13,19 7.8,16 7.8,10" fill="var(--blue)"/></svg>Hex Dojo</div>
+  <div class="brand"><svg viewBox="0 0 26 26" aria-hidden="true"><polygon points="13,1 23.4,7 23.4,19 13,25 2.6,19 2.6,7" fill="var(--red)"/><polygon points="13,7 18.2,10 18.2,16 13,19 7.8,16 7.8,10" fill="var(--blue)"/></svg><span class="brand-name">Hex <b>Dojo</b></span></div>
   <nav class="tabs" role="tablist">${tabs.map(t => `<button role="tab" data-tab="${t[0]}" aria-selected="false">${t[1]}</button>`).join('')}</nav>
 </div></header>
 <main>
@@ -100,7 +105,19 @@ if ('serviceWorker' in navigator && location.protocol.indexOf('http') === 0) nav
 `;
   fs.mkdirSync(DIST, { recursive: true });
   fs.writeFileSync(path.join(DIST, 'index.html'), html);
-  if (fs.existsSync(PUB)) for (const f of fs.readdirSync(PUB)) fs.copyFileSync(path.join(PUB, f), path.join(DIST, f));
+  // public/ -> dist/. sw.js gets a content hash of every shipped file stamped in, so each deploy busts the offline cache.
+  if (fs.existsSync(PUB)) {
+    const pub = fs.readdirSync(PUB).filter(f => fs.statSync(path.join(PUB, f)).isFile());
+    for (const f of pub) if (f !== 'sw.js') fs.copyFileSync(path.join(PUB, f), path.join(DIST, f));
+    if (pub.includes('sw.js')) {
+      const hash = require('crypto').createHash('sha256').update(html);
+      for (const f of pub.filter(f => f !== 'sw.js').sort()) hash.update(f).update(fs.readFileSync(path.join(PUB, f)));
+      const version = hash.digest('hex').slice(0, 12), assets = ['./', 'index.html'].concat(pub.filter(f => f !== 'sw.js').sort());
+      const sw = fs.readFileSync(path.join(PUB, 'sw.js'), 'utf8').replace('__BUILD_VERSION__', version).replace('__ASSETS__', JSON.stringify(assets));
+      fs.writeFileSync(path.join(DIST, 'sw.js'), sw);
+      console.log('Service worker cache version ' + version);
+    }
+  }
   console.log(`Built dist/index.html (${(html.length / 1024).toFixed(0)} KB): modules ${mods.join(', ')}; tabs ${tabs.map(t => t[0]).join(', ')}; ${data.games.length} games; ${((Date.now() - t0) / 1000).toFixed(1)} s`);
 }
 main();
